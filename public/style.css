@@ -1,0 +1,155 @@
+/* Vendabago — 1970s Winnebago camping palette.
+   Warm cream, burnt orange, avocado green, harvest gold, chocolate brown. */
+
+:root {
+  --bg: #f6ecd9;
+  --surface: #fffaf0;
+  --surface-2: #f1e3c8;
+  --text: #3e2723;
+  --muted: #7a5c48;
+  --border: #d9c39a;
+  --orange: #e07b39;
+  --orange-dark: #c25e1e;
+  --avocado: #6b7f3e;
+  --avocado-dark: #55652f;
+  --gold: #d9a441;
+  --brown: #5d4037;
+  --danger: #b3402a;
+  --stripe-1: #e07b39;
+  --stripe-2: #d9a441;
+  --stripe-3: #6b7f3e;
+  --shadow: 0 2px 10px rgba(62, 39, 35, .12);
+}
+html[data-theme="dark"] {
+  --bg: #241a14;
+  --surface: #32241b;
+  --surface-2: #3e2d20;
+  --text: #f3e6cf;
+  --muted: #c8a87e;
+  --border: #5d4630;
+  --orange: #eda15c;
+  --orange-dark: #e07b39;
+  --avocado: #9db35e;
+  --avocado-dark: #b3c47a;
+  --gold: #e3b95c;
+  --brown: #d7b899;
+  --danger: #e07a5f;
+  --shadow: 0 2px 10px rgba(0, 0, 0, .4);
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Nunito Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
+}
+a { color: var(--orange-dark); }
+h1, h2, h3, .display { font-family: "Righteous", "Nunito Sans", sans-serif; font-weight: 400; letter-spacing: .02em; }
+h1 { font-size: 1.7rem; margin: .2em 0 .5em; }
+h2 { font-size: 1.25rem; margin: 1.2em 0 .5em; }
+h3 { font-size: 1.05rem; margin: 1em 0 .4em; }
+
+/* RV tri-stripe band */
+.tristripe { height: 12px; display: flex; }
+.tristripe div { flex: 1; }
+.tristripe .s1 { background: var(--stripe-1); }
+.tristripe .s2 { background: var(--stripe-2); }
+.tristripe .s3 { background: var(--stripe-3); }
+
+header.topbar {
+  background: var(--surface);
+  border-bottom: 2px solid var(--border);
+}
+.topbar-inner {
+  max-width: 1080px; margin: 0 auto; padding: 12px 16px 0;
+  display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+}
+.logo { font-family: "Righteous", sans-serif; font-size: 1.6rem; color: var(--brown); text-decoration: none; }
+.logo .ago { color: var(--orange); }
+.shopname { color: var(--muted); font-size: .95rem; }
+.topbar .spacer { flex: 1; }
+nav.main { max-width: 1080px; margin: 0 auto; padding: 8px 16px 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+nav.main a {
+  text-decoration: none; color: var(--text); padding: 6px 12px; border-radius: 999px;
+  border: 1px solid transparent; font-weight: 600; font-size: .92rem;
+}
+nav.main a:hover { border-color: var(--border); background: var(--surface-2); }
+nav.main a.active { background: var(--avocado); color: #fff; }
+html[data-theme="dark"] nav.main a.active { color: #241a14; }
+
+main { max-width: 1080px; margin: 0 auto; padding: 18px 16px 60px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 14px 0; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  padding: 14px 16px; box-shadow: var(--shadow);
+}
+.card .big { font-family: "Righteous", sans-serif; font-size: 1.8rem; color: var(--orange-dark); }
+.card .label { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
+
+table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-size: .82rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+tr:last-child td { border-bottom: none; }
+td.num, th.num { text-align: right; }
+
+.badge {
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .78rem; font-weight: 700;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--brown);
+}
+.badge.orange { background: var(--orange); color: #fff; border-color: var(--orange); }
+.badge.green { background: var(--avocado); color: #fff; border-color: var(--avocado); }
+.badge.gold { background: var(--gold); color: #3e2723; border-color: var(--gold); }
+.badge.red { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+button, .btn {
+  font: inherit; font-weight: 700; cursor: pointer; text-decoration: none;
+  background: var(--orange); color: #fff; border: 1px solid var(--orange-dark);
+  padding: 8px 16px; border-radius: 999px; display: inline-block;
+}
+button:hover, .btn:hover { background: var(--orange-dark); }
+button.secondary, .btn.secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+button.secondary:hover, .btn.secondary:hover { background: var(--surface-2); }
+button.green { background: var(--avocado); border-color: var(--avocado-dark); }
+button.danger { background: var(--danger); border-color: var(--danger); }
+button.small, .btn.small { padding: 4px 11px; font-size: .85rem; }
+
+input, select, textarea {
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; width: 100%;
+}
+label { display: block; font-weight: 700; font-size: .88rem; margin: 10px 0 4px; }
+form.inline { display: inline; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); margin: 14px 0; }
+.muted { color: var(--muted); }
+.small { font-size: .88rem; }
+.alert { border-left: 6px solid var(--danger); background: var(--surface); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
+.notice { border-left: 6px solid var(--gold); background: var(--surface); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin: 12px 0; }
+.filters > div { min-width: 150px; }
+.filters label { margin-top: 0; }
+
+/* Tillie chat */
+.tillie-log { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.msg { padding: 10px 14px; border-radius: 14px; max-width: 85%; white-space: pre-wrap; }
+.msg.user { background: var(--orange); color: #fff; align-self: flex-end; }
+.msg.bot { background: var(--surface-2); align-self: flex-start; }
+.tillie-form { display: flex; gap: 8px; }
+.tillie-form input { flex: 1; }
+
+/* Print (packing slips, invoices) */
+.print-sheet { background: #fff; color: #222; max-width: 720px; margin: 0 auto; padding: 36px 40px; border-radius: 6px; box-shadow: var(--shadow); }
+.print-sheet h1 { color: #222; }
+.print-sheet table { box-shadow: none; background: #fff; }
+.print-sheet th { background: #f3ead8; color: #555; }
+.print-sheet th, .print-sheet td { border-bottom: 1px solid #ddd; }
+@media print {
+  header.topbar, .no-print { display: none !important; }
+  body { background: #fff; }
+  main { padding: 0; max-width: none; }
+  .print-sheet { box-shadow: none; }
+}
+footer.pagefoot { max-width: 1080px; margin: 0 auto; padding: 0 16px 30px; color: var(--muted); font-size: .85rem; }

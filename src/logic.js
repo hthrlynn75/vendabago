@@ -1,0 +1,174 @@
+// Business logic shared by pages and the API: reports, MRP, shipping.
+
+const { regionOf } = require('./util');
+
+function orderInRange(order, from, to) {
+  const day = String(order.placed_at || '').slice(0, 10);
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+}
+
+// Sales + profit report. Gross profit only counts order lines whose product
+// title matches a saved product record WITH a cost; everything else is
+// reported as uncosted so the profit figure is labelled partial, never faked.
+function buildReport({ orders, products, platformCosts }, { from, to, platform, state, product }) {
+  const costByTitle = new Map();
+  for (const p of products) {
+    if (p.cost_cents !== null && p.cost_cents !== undefined) costByTitle.set(p.title, p.cost_cents);
+  }
+  const filtered = orders.filter(o =>
+    o.status !== 'cancelled' &&
+    orderInRange(o, from, to) &&
+    (!platform || o.platform === platform) &&
+    (!state || String(o.ship_state || '').toUpperCase() === state.toUpperCase()) &&
+    (!product || (o.items || []).some(i => i.title === product)));
+
+  let revenue = 0, units = 0, grossProfit = 0, costedRevenue = 0, uncostedLines = 0;
+  const byPlatform = new Map(), byState = new Map(), byRegion = new Map(), byDay = new Map();
+  const byProduct = new Map();
+
+  const bump = (map, key, rev, ord, un) => {
+    const e = map.get(key) || { revenue_cents: 0, orders: 0, units: 0 };
+    e.revenue_cents += rev; e.orders += ord; e.units += un;
+    map.set(key, e);
+  };
+
+  for (const o of filtered) {
+    revenue += o.total_cents || 0;
+    let orderUnits = 0;
+    for (const item of o.items || []) {
+      const qty = Number(item.quantity || 1);
+      const lineRevenue = Number(item.price_cents || 0) * qty;
+      orderUnits += qty;
+      units += qty;
+      const cost = costByTitle.get(item.title);
+      if (cost === undefined) {
+        uncostedLines += 1;
+      } else {
+        grossProfit += (Number(item.price_cents || 0) - cost) * qty;
+        costedRevenue += lineRevenue;
+      }
+      const pe = byProduct.get(item.title) || { title: item.title, units: 0, revenue_cents: 0, channels: {} };
+      pe.units += qty; pe.revenue_cents += lineRevenue;
+      pe.channels[o.platform] = (pe.channels[o.platform] || 0) + qty;
+      byProduct.set(item.title, pe);
+    }
+    bump(byPlatform, o.platform || 'other', o.total_cents || 0, 1, orderUnits);
+    bump(byState, String(o.ship_state || '—').toUpperCase(), o.total_cents || 0, 1, orderUnits);
+    bump(byRegion, regionOf(o.ship_state), o.total_cents || 0, 1, orderUnits);
+    bump(byDay, String(o.placed_at || '').slice(0, 10), o.total_cents || 0, 1, orderUnits);
+  }
+
+  const costsInRange = platformCosts.filter(c => {
+    if (platform && c.platform !== platform) return false;
+    const ym = String(c.month || '');
+    if (from && ym < from.slice(0, 7)) return false;
+    if (to && ym > to.slice(0, 7)) return false;
+    return true;
+  });
+  const platformCostTotal = costsInRange.reduce((s, c) => s + Number(c.amount_cents || 0), 0);
+
+  const profitComplete = uncostedLines === 0;
+  return {
+    order_count: filtered.length,
+    units,
+    revenue_cents: revenue,
+    gross_profit_cents: profitComplete || costedRevenue > 0 ? grossProfit : null,
+    gross_profit_partial: !profitComplete,
+    uncosted_lines: uncostedLines,
+    platform_costs_cents: platformCostTotal,
+    net_profit_cents: (profitComplete || costedRevenue > 0) ? grossProfit - platformCostTotal : null,
+    by_platform: [...byPlatform.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => b.revenue_cents - a.revenue_cents),
+    by_state: [...byState.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => b.revenue_cents - a.revenue_cents),
+    by_region: [...byRegion.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => b.revenue_cents - a.revenue_cents),
+    by_day: [...byDay.entries()].map(([k, v]) => ({ key: k, ...v })).sort((a, b) => a.key.localeCompare(b.key)),
+    top_products: [...byProduct.values()].sort((a, b) => b.revenue_cents - a.revenue_cents),
+  };
+}
+
+// MRP requirements: lines = [{ product_title, qty }]. Uses each product's
+// bill of materials (recipes collection) against material stock on hand.
+function planRequirements({ materials, recipes }, lines) {
+  const materialById = new Map(materials.map(m => [m.id, m]));
+  const recipeByTitle = new Map(recipes.map(r => [r.product_title, r]));
+  const required = new Map(); // material_id -> amount
+  const missingRecipes = [];
+
+  for (const line of lines) {
+    const recipe = recipeByTitle.get(line.product_title);
+    if (!recipe) { missingRecipes.push(line.product_title); continue; }
+    for (const bomLine of recipe.lines || []) {
+      const need = Number(bomLine.amount || 0) * Number(line.qty || 0);
+      required.set(bomLine.material_id, (required.get(bomLine.material_id) || 0) + need);
+    }
+  }
+
+  const rows = [];
+  for (const [materialId, need] of required.entries()) {
+    const m = materialById.get(materialId);
+    if (!m) continue;
+    const onHand = Number(m.stock_on_hand || 0);
+    const shortage = Math.max(0, need - onHand);
+    rows.push({
+      material_id: materialId, name: m.name, unit: m.unit,
+      required: need, on_hand: onHand, shortage,
+      reorder_point: Number(m.reorder_point || 0),
+      cost_per_unit_cents: m.cost_per_unit_cents ?? null,
+    });
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  return { rows, order_up: rows.filter(r => r.shortage > 0), missing_recipes: missingRecipes };
+}
+
+// Run one production batch of a finished product. Deducts only what is on
+// hand (like the original app), adds finished units, reports shortages.
+function planProduction({ materials, recipes }, productTitle, units) {
+  const recipe = (recipes || []).find(r => r.product_title === productTitle);
+  if (!recipe) return { error: `No bill of materials saved for "${productTitle}".` };
+  const deductions = [];
+  const shortages = [];
+  for (const line of recipe.lines || []) {
+    const m = materials.find(x => x.id === line.material_id);
+    if (!m) continue;
+    const need = Number(line.amount || 0) * Number(units || 0);
+    const take = Math.min(need, Number(m.stock_on_hand || 0));
+    deductions.push({ material: m, need, take, new_stock: Number(m.stock_on_hand || 0) - take });
+    if (take < need) shortages.push({ name: m.name, unit: m.unit, missing: need - take });
+  }
+  return { deductions, shortages };
+}
+
+// Shipping estimates from the shop's own rate cards: for each carrier +
+// service, the smallest card that fits the packed weight. Always estimates.
+function estimateShipping(rateCards, weightOz) {
+  const w = Number(weightOz || 0);
+  const byService = new Map();
+  for (const card of rateCards) {
+    if (Number(card.max_weight_oz) < w) continue;
+    const key = `${card.carrier} — ${card.service}`;
+    const cur = byService.get(key);
+    if (!cur || Number(card.max_weight_oz) < Number(cur.max_weight_oz)) byService.set(key, card);
+  }
+  return [...byService.values()]
+    .map(c => ({ carrier: c.carrier, service: c.service, max_weight_oz: c.max_weight_oz, price_cents: c.price_cents, estimate: true }))
+    .sort((a, b) => a.price_cents - b.price_cents);
+}
+
+function lowStock(materials) {
+  return materials.filter(m => Number(m.stock_on_hand || 0) <= Number(m.reorder_point || 0));
+}
+
+function openDemand(orders) {
+  const demand = new Map();
+  for (const o of orders) {
+    if (o.status === 'cancelled' || o.status === 'shipped' || o.status === 'completed') continue;
+    for (const item of o.items || []) {
+      demand.set(item.title, (demand.get(item.title) || 0) + Number(item.quantity || 1));
+    }
+  }
+  return [...demand.entries()].map(([product_title, units]) => ({ product_title, units }))
+    .sort((a, b) => b.units - a.units);
+}
+
+module.exports = { buildReport, planRequirements, planProduction, estimateShipping, lowStock, openDemand };

@@ -1,0 +1,842 @@
+// Server-rendered pages. 1970s Winnebago styling lives in public/style.css.
+
+const {
+  money, esc, PLATFORMS, platformLabel, sourceLabel, ORDER_STATUSES,
+  TIERS, fmtDate, todayISO,
+} = require('./util');
+
+const NAV = [
+  ['/', 'Dashboard'],
+  ['/orders', 'Orders'],
+  ['/products', 'Products & Pricing'],
+  ['/pricing', 'Price Calculator'],
+  ['/inventory', 'Inventory / MRP'],
+  ['/invoices', 'Invoices'],
+  ['/purchase-orders', 'Purchase Orders'],
+  ['/soap', 'Soap Library'],
+  ['/reports', 'Reports'],
+  ['/settings', 'Settings'],
+];
+
+function layout({ title, active, shop, body }) {
+  const nav = NAV.map(([href, label]) =>
+    `<a href="${href}" class="${active === href ? 'active' : ''}">${label}</a>`).join('');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · Vendabago</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<script>
+  (function(){var t=localStorage.getItem('vb-theme');if(t)document.documentElement.dataset.theme=t;})();
+  function toggleTheme(){var h=document.documentElement;var next=h.dataset.theme==='dark'?'light':'dark';h.dataset.theme=next;localStorage.setItem('vb-theme',next);}
+</script>
+</head>
+<body>
+<div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="logo" href="/">Venda<span class="ago">bago</span></a>
+    <span class="shopname">${esc(shop ? shop.name : '')} — every order in one spot, packed up and rolling</span>
+    <span class="spacer"></span>
+    <button class="secondary small" type="button" onclick="toggleTheme()">Light / Dark</button>
+  </div>
+  <nav class="main">${nav}</nav>
+</header>
+<main>${body}</main>
+<footer class="pagefoot">Vendabago · Handmade in Tennessee · Estimates are estimates — always check the carrier before you promise a price.</footer>
+</body>
+</html>`;
+}
+
+function statusBadge(status) {
+  const cls = { new: 'orange', packing: 'gold', shipped: 'green', completed: 'green', cancelled: 'red' }[status] || '';
+  return `<span class="badge ${cls}">${esc(status)}</span>`;
+}
+
+function dashboardPage({ shop, orders, materials, low, toPack, revenueCents, designs }) {
+  const recent = orders.slice(0, 8).map(o => `
+    <tr>
+      <td><a href="/orders/${o.id}">#${esc(o.external_id || o.id)}</a></td>
+      <td>${esc(platformLabel(o.platform))}<br><span class="small muted">${esc(sourceLabel(o.source))}</span></td>
+      <td>${esc(o.customer_name || '')}</td>
+      <td>${fmtDate(o.placed_at)}</td>
+      <td>${statusBadge(o.status)}</td>
+      <td class="num">${money(o.total_cents)}</td>
+    </tr>`).join('');
+  const lowHtml = low.length
+    ? `<div class="alert"><strong>Low stock:</strong> ${low.map(m => `${esc(m.name)} (${m.stock_on_hand} ${esc(m.unit)} left, reorder at ${m.reorder_point})`).join(' · ')}</div>`
+    : '';
+  const body = `
+  <h1>Dashboard</h1>
+  ${lowHtml}
+  <div class="cards">
+    <div class="card"><div class="big">${toPack}</div><div class="label">Orders to pack</div></div>
+    <div class="card"><div class="big">${orders.length}</div><div class="label">Orders in the hub</div></div>
+    <div class="card"><div class="big">${money(revenueCents)}</div><div class="label">Sales in the hub</div></div>
+    <div class="card"><div class="big">${low.length}</div><div class="label">Low-stock materials</div></div>
+  </div>
+  <div class="panel">
+    <h2 style="margin-top:0">Ask ${esc(shop.assistant_name || 'Tillie')}</h2>
+    <div class="tillie-log" id="tillie-log"></div>
+    <form class="tillie-form" id="tillie-form">
+      <input id="tillie-q" placeholder="Try: what's low on stock? · sales this month · orders to pack" autocomplete="off">
+      <button type="submit">Ask</button>
+    </form>
+  </div>
+  <h2>Most recent orders</h2>
+  <table><tr><th>Order</th><th>Channel</th><th>Customer</th><th>Date</th><th>Status</th><th class="num">Total</th></tr>${recent}</table>
+  <script>
+    var log=document.getElementById('tillie-log');
+    function addMsg(text,cls){var d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;}
+    addMsg('Hi, I\\'m ${esc(shop.assistant_name || 'Tillie')}. I answer from your shop\\'s own numbers — sales, stock, orders to pack, invoices.','bot');
+    document.getElementById('tillie-form').addEventListener('submit',function(e){
+      e.preventDefault();
+      var q=document.getElementById('tillie-q').value.trim(); if(!q) return;
+      addMsg(q,'user'); document.getElementById('tillie-q').value='';
+      fetch('/api/tillie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})})
+        .then(function(r){return r.json();}).then(function(d){addMsg(d.answer,'bot');})
+        .catch(function(){addMsg('Sorry — I could not reach the shop numbers just now.','bot');});
+    });
+  </script>`;
+  return layout({ title: 'Dashboard', active: '/', shop, body });
+}
+
+function ordersPage({ shop, orders, filters }) {
+  const platformOpts = ['<option value="">All channels</option>']
+    .concat(PLATFORMS.map(p => `<option value="${p.key}" ${filters.platform === p.key ? 'selected' : ''}>${p.label}</option>`)).join('');
+  const statusOpts = ['<option value="">Any status</option>']
+    .concat(ORDER_STATUSES.map(s => `<option value="${s}" ${filters.status === s ? 'selected' : ''}>${s}</option>`)).join('');
+  const rows = orders.map(o => `
+    <tr>
+      <td><a href="/orders/${o.id}">#${esc(o.external_id || o.id)}</a></td>
+      <td>${esc(platformLabel(o.platform))}<br><span class="small muted">${esc(sourceLabel(o.source))}</span></td>
+      <td>${esc(o.customer_name || '')}<br><span class="small muted">${esc(o.ship_city || '')}${o.ship_state ? ', ' + esc(o.ship_state) : ''}</span></td>
+      <td>${(o.items || []).map(i => `${i.quantity} × ${esc(i.title)}`).join('<br>')}</td>
+      <td>${fmtDate(o.placed_at)}${o.ship_by ? `<br><span class="small muted">Ship by ${esc(o.ship_by)}</span>` : ''}</td>
+      <td>${statusBadge(o.status)}</td>
+      <td class="num">${money(o.total_cents)}</td>
+    </tr>`).join('');
+  const body = `
+  <h1>Orders</h1>
+  <form class="filters" method="get" action="/orders">
+    <div><label>Channel</label><select name="platform">${platformOpts}</select></div>
+    <div><label>Status</label><select name="status">${statusOpts}</select></div>
+    <div><label>Search</label><input name="q" value="${esc(filters.q || '')}" placeholder="Customer, product, order #"></div>
+    <div><button type="submit">Filter</button></div>
+    <div><a class="btn secondary" href="/orders/new">Add an order by hand</a></div>
+  </form>
+  <p class="muted">${orders.length} order${orders.length === 1 ? '' : 's'} shown. Channel feeds: ${PLATFORMS.map(p => `${p.label} — ${p.feed}`).join(' · ')}</p>
+  <table><tr><th>Order</th><th>Channel</th><th>Customer</th><th>Items</th><th>Placed</th><th>Status</th><th class="num">Total</th></tr>${rows || '<tr><td colspan="7">No orders match.</td></tr>'}</table>`;
+  return layout({ title: 'Orders', active: '/orders', shop, body });
+}
+
+function orderFormPage({ shop, order }) {
+  const o = order || {};
+  const platformOpts = PLATFORMS.map(p => `<option value="${p.key}" ${o.platform === p.key ? 'selected' : ''}>${p.label}</option>`).join('');
+  const body = `
+  <h1>Add an order by hand</h1>
+  <p class="muted">For channels without a feed — TikTok Shop, Lemon8, Vinted, Whatnot, Facebook, Instagram, eBay, or anywhere else.</p>
+  <form method="post" action="/orders" class="panel">
+    <div class="grid">
+      <div><label>Channel</label><select name="platform">${platformOpts}</select></div>
+      <div><label>Order number (theirs)</label><input name="external_id"></div>
+      <div><label>Customer name</label><input name="customer_name" required></div>
+      <div><label>Customer email</label><input name="customer_email"></div>
+      <div><label>Total paid ($)</label><input name="total" type="number" step="0.01" min="0" value="0"></div>
+      <div><label>Ship-by note</label><input name="ship_by" placeholder="e.g. Dec 20, 2026"></div>
+    </div>
+    <label>Ship to — street address</label><input name="ship_address">
+    <div class="grid">
+      <div><label>City</label><input name="ship_city"></div>
+      <div><label>State</label><input name="ship_state"></div>
+      <div><label>ZIP</label><input name="ship_zip"></div>
+      <div><label>Country</label><input name="ship_country" value="United States"></div>
+    </div>
+    <h3>Items — one per line: Quantity | Product title | Price each ($)</h3>
+    <textarea name="items_text" rows="4" placeholder="1 | The GOAT Soap | 8.00"></textarea>
+    <p style="margin-top:14px"><button type="submit">Save order</button></p>
+  </form>`;
+  return layout({ title: 'Add order', active: '/orders', shop, body });
+}
+
+function orderDetailPage({ shop, order, estimates, weightOz }) {
+  const o = order;
+  const items = (o.items || []).map(i => `
+    <tr><td>${i.quantity}</td><td>${esc(i.title)}${i.variant ? `<br><span class="small muted">${esc(i.variant)}</span>` : ''}</td>
+    <td class="num">${money(i.price_cents)}</td><td class="num">${money(Number(i.price_cents || 0) * Number(i.quantity || 1))}</td></tr>`).join('');
+  const statusOpts = ORDER_STATUSES.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('');
+  const estHtml = estimates === null ? '' : `
+    <h3>Shipping estimates ${weightOz ? `for ${esc(String(weightOz))} oz packed` : ''}</h3>
+    ${estimates.length
+      ? `<table><tr><th>Carrier</th><th>Service</th><th>Up to</th><th class="num">Estimate</th></tr>${estimates.map(e => `<tr><td>${esc(e.carrier)}</td><td>${esc(e.service)}</td><td>${e.max_weight_oz} oz</td><td class="num">${money(e.price_cents)}</td></tr>`).join('')}</table><p class="small muted">Estimates from your saved rate cards — not live carrier quotes.</p>`
+      : '<p class="muted">No rate card covers that weight yet. Add cards in Settings → Rate cards.</p>'}`;
+  const body = `
+  <h1>Order #${esc(o.external_id || o.id)} ${statusBadge(o.status)}</h1>
+  <p class="muted">${esc(platformLabel(o.platform))} · ${esc(sourceLabel(o.source))} · Placed ${fmtDate(o.placed_at)}${o.ship_by ? ` · Ship by ${esc(o.ship_by)}` : ''}</p>
+  <div class="grid">
+    <div class="panel">
+      <h3 style="margin-top:0">Ship to</h3>
+      <p>${esc(o.ship_name || o.customer_name || '')}<br>${esc(o.ship_address || '')}<br>
+      ${esc(o.ship_city || '')}${o.ship_state ? ', ' + esc(o.ship_state) : ''} ${esc(o.ship_zip || '')}<br>${esc(o.ship_country || '')}</p>
+      ${o.customer_email ? `<p class="small">${esc(o.customer_email)}</p>` : ''}
+      <p>
+        <a class="btn" href="/orders/${o.id}/slip">Print packing slip</a>
+        <form method="post" action="/orders/${o.id}/invoice" style="display:inline"><button class="secondary" type="submit">Create invoice from this order</button></form>
+      </p>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0">Update</h3>
+      <form method="post" action="/orders/${o.id}/update">
+        <label>Status</label><select name="status">${statusOpts}</select>
+        <label>Carrier</label><input name="carrier" value="${esc(o.carrier || '')}">
+        <label>Tracking number</label><input name="tracking_number" value="${esc(o.tracking_number || '')}">
+        <label>Notes</label><textarea name="notes" rows="2">${esc(o.notes || '')}</textarea>
+        <p><button type="submit">Save</button></p>
+      </form>
+    </div>
+  </div>
+  <h2>Items</h2>
+  <table><tr><th>Qty</th><th>Item</th><th class="num">Each</th><th class="num">Line total</th></tr>${items}
+  <tr><td colspan="3"><strong>Order total</strong></td><td class="num"><strong>${money(o.total_cents)}</strong></td></tr></table>
+  <div class="panel">
+    <h3 style="margin-top:0">Shipping estimate</h3>
+    <form method="get" action="/orders/${o.id}" class="filters" style="margin:0">
+      <div><label>Packed weight (oz)</label><input name="weight_oz" type="number" step="0.1" min="0" value="${esc(weightOz || '')}"></div>
+      <div><button type="submit">Estimate</button></div>
+    </form>
+    ${estHtml}
+  </div>`;
+  return layout({ title: `Order ${o.external_id || o.id}`, active: '/orders', shop, body });
+}
+
+function slipPage({ shop, order, design }) {
+  const d = design || {};
+  const items = (order.items || []).map(i => `
+    <tr><td>${i.quantity}</td><td>${esc(i.title)}${i.variant ? ` — ${esc(i.variant)}` : ''}</td>
+    ${d.show_prices !== false ? `<td class="num">${money(Number(i.price_cents || 0) * Number(i.quantity || 1))}</td>` : ''}</tr>`).join('');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Packing slip — order ${esc(order.external_id || order.id)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<main>
+<p class="no-print"><button onclick="window.print()">Print this slip</button> <a class="btn secondary" href="/orders/${order.id}">Back to order</a></p>
+<div class="print-sheet">
+  <div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
+  <h1 style="text-align:center;color:${esc(d.accent_color || '#b45309')}">Vendabago</h1>
+  <p style="text-align:center"><strong>${esc(shop.from_name || shop.name)}</strong>${shop.from_address ? ` · ${esc(shop.from_address)}` : ''}</p>
+  <p><strong>Order #${esc(order.external_id || order.id)}</strong> · ${fmtDate(order.placed_at)} · via ${esc(platformLabel(order.platform))}</p>
+  <h3>Ship to</h3>
+  <p>${esc(order.ship_name || order.customer_name || '')}<br>${esc(order.ship_address || '')}<br>
+  ${esc(order.ship_city || '')}${order.ship_state ? ', ' + esc(order.ship_state) : ''} ${esc(order.ship_zip || '')}<br>${esc(order.ship_country || '')}</p>
+  <table><tr><th>Qty</th><th>Item</th>${d.show_prices !== false ? '<th class="num">Amount</th>' : ''}</tr>${items}
+  ${d.show_prices !== false ? `<tr><td colspan="2"><strong>Total paid</strong></td><td class="num"><strong>${money(order.total_cents)}</strong></td></tr>` : ''}</table>
+  <p style="margin-top:22px">${esc(d.thank_you || 'Thank you for your order!')}</p>
+  <p class="small" style="color:#777">${esc(d.footer || '')}</p>
+</div>
+</main></body></html>`;
+}
+
+module.exports = { layout, dashboardPage, ordersPage, orderFormPage, orderDetailPage, slipPage, statusBadge };
+
+// ---- Products & pricing ----
+
+function tierCells(p) {
+  return TIERS.map(t => `<td class="num">${p[t.key + '_cents'] != null ? money(p[t.key + '_cents']) : '—'}</td>`).join('');
+}
+
+function productsPage({ shop, products, uncostedTitles, edit }) {
+  const rows = products.map(p => `
+    <tr>
+      <td>${esc(p.title)}</td>
+      <td class="num">${p.cost_cents != null ? money(p.cost_cents) : '<span class="muted">not saved</span>'}</td>
+      <td class="num">${money(p.retail_cents)}</td>
+      ${tierCells(p)}
+      <td class="num">${p.weight_oz != null ? p.weight_oz + ' oz' : '—'}</td>
+      <td class="num">${p.stock_on_hand ?? 0}</td>
+      <td><a href="/products?edit=${p.id}">Edit</a>
+      <form class="inline" method="post" action="/products/${p.id}/delete" onsubmit="return confirm('Delete this product record?')"><button class="small secondary" type="submit">Delete</button></form></td>
+    </tr>`).join('');
+  const e = edit || {};
+  const val = (k, dflt = '') => (e[k] != null ? e[k] : dflt);
+  const dollars = (c) => (c != null ? (Number(c) / 100).toFixed(2) : '');
+  const uncosted = uncostedTitles.length ? `
+    <div class="notice"><strong>Seen in orders, no product record yet:</strong> ${uncostedTitles.map(t => esc(t)).join(' · ')}<br>
+    <span class="small">Add a record below with the exact title to start tracking its cost and profit.</span></div>` : '';
+  const body = `
+  <h1>Products &amp; Pricing</h1>
+  ${uncosted}
+  <table><tr><th>Product</th><th class="num">Cost</th><th class="num">Retail</th>${TIERS.map(t => `<th class="num">${t.label}</th>`).join('')}<th class="num">Weight</th><th class="num">Stock</th><th></th></tr>
+  ${rows || '<tr><td colspan="10">No product records yet.</td></tr>'}</table>
+  <div class="panel">
+    <h2 style="margin-top:0">${edit ? 'Edit product' : 'Add a product'}</h2>
+    <form method="post" action="/products">
+      <input type="hidden" name="id" value="${val('id')}">
+      <label>Title (exact — this is how orders match)</label><input name="title" required value="${esc(val('title'))}">
+      <div class="grid">
+        <div><label>Cost / COGS ($)</label><input name="cost" type="number" step="0.01" min="0" value="${dollars(e.cost_cents)}" placeholder="Leave blank if unknown"></div>
+        <div><label>Retail / website price ($)</label><input name="retail" type="number" step="0.01" min="0" value="${dollars(e.retail_cents)}"></div>
+        <div><label>Weight (oz)</label><input name="weight_oz" type="number" step="0.1" min="0" value="${val('weight_oz')}"></div>
+        <div><label>Finished stock on hand</label><input name="stock_on_hand" type="number" step="1" value="${val('stock_on_hand', 0)}"></div>
+      </div>
+      <p class="small muted">Leave the tier prices blank and they fill in from your price-break settings (Settings → Pricing). Fill any in to override.</p>
+      <div class="grid">
+        ${TIERS.map(t => `<div><label>${t.label} ($)</label><input name="${t.key}" type="number" step="0.01" min="0" value="${dollars(e[t.key + '_cents'])}"></div>`).join('')}
+      </div>
+      <p><button type="submit">${edit ? 'Save changes' : 'Add product'}</button></p>
+    </form>
+  </div>`;
+  return layout({ title: 'Products', active: '/products', shop, body });
+}
+
+function pricingPage({ shop, settings, products }) {
+  const rows = products.map(p => {
+    const bumped = Math.round(Number(p.retail_cents || 0) * (1 + Number(settings.new_year_increase_pct || 30) / 100));
+    return `<tr><td>${esc(p.title)}</td><td class="num">${money(p.retail_cents)}</td><td class="num">${money(bumped)}</td>
+      <td class="num">${settings.new_bar_oz ? settings.new_bar_oz + ' oz' : '—'}</td></tr>`;
+  }).join('');
+  const body = `
+  <h1>Price Calculator</h1>
+  <div class="panel">
+    <h2 style="margin-top:0">What does each customer tier pay?</h2>
+    <div class="grid">
+      <div><label>Retail price ($)</label><input id="calc-retail" type="number" step="0.01" min="0" value="8.00"></div>
+      <div><label>Your cost ($)</label><input id="calc-cost" type="number" step="0.01" min="0" value=""></div>
+      <div><label>Bar / item weight (oz)</label><input id="calc-weight" type="number" step="0.1" min="0" value=""></div>
+    </div>
+    <table style="margin-top:14px"><tr><th>Tier</th><th class="num">Discount</th><th class="num">Price</th><th class="num">Profit</th><th class="num">$/oz</th></tr>
+    <tbody id="calc-rows"></tbody></table>
+    <p class="small muted">Profit shows only when you enter a cost — Vendabago never guesses your costs.</p>
+  </div>
+  <div class="panel">
+    <h2 style="margin-top:0">Price breaks &amp; the New Year plan</h2>
+    <p>Current breaks: ${TIERS.map(t => `${t.label} ${settings[t.setting]}% off`).join(' · ')}. Change them in <a href="/settings">Settings</a>.</p>
+    <p>Planned New Year increase: <strong>+${settings.new_year_increase_pct}%</strong>${settings.new_bar_oz ? `, new bar weight ${settings.new_bar_oz} oz` : ''}.</p>
+    ${products.length ? `<table><tr><th>Product</th><th class="num">Retail now</th><th class="num">After +${settings.new_year_increase_pct}%</th><th class="num">New weight</th></tr>${rows}</table>
+    <form method="post" action="/pricing/apply-new-year" onsubmit="return confirm('Apply the New Year increase to every product, including all tier prices? This changes live prices in this app.')">
+      <label style="font-weight:400"><input type="checkbox" name="confirm" value="yes" style="width:auto" required> I mean it — apply the increase</label>
+      <p><button class="green" type="submit">Apply New Year increase</button></p>
+    </form>` : '<p class="muted">No product records yet, so there is nothing to preview. Add products under Products &amp; Pricing.</p>'}
+  </div>
+  <script>
+    var settings=${JSON.stringify(settings)};
+    var tiers=[['Retail',0,'retail'],['Friends',settings.friends_discount_pct,'friends'],['Wholesale',settings.wholesale_discount_pct,'wholesale'],['Tier 1',settings.tier1_discount_pct,'tier1'],['Tier 2',settings.tier2_discount_pct,'tier2'],['Tier 3',settings.tier3_discount_pct,'tier3']];
+    function fmt(c){return '$'+(c/100).toFixed(2);}
+    function recalc(){
+      var retail=Math.round(parseFloat(document.getElementById('calc-retail').value||'0')*100);
+      var costVal=document.getElementById('calc-cost').value;
+      var cost=costVal===''?null:Math.round(parseFloat(costVal)*100);
+      var weight=parseFloat(document.getElementById('calc-weight').value||'0');
+      document.getElementById('calc-rows').innerHTML=tiers.map(function(t){
+        var price=Math.round(retail*(1-t[1]/100));
+        var profit=cost===null?'—':fmt(price-cost);
+        var perOz=weight>0?'$'+(price/100/weight).toFixed(2):'—';
+        return '<tr><td>'+t[0]+'</td><td class="num">'+t[1]+'%</td><td class="num">'+fmt(price)+'</td><td class="num">'+profit+'</td><td class="num">'+perOz+'</td></tr>';
+      }).join('');
+    }
+    ['calc-retail','calc-cost','calc-weight'].forEach(function(id){document.getElementById(id).addEventListener('input',recalc);});
+    recalc();
+  </script>`;
+  return layout({ title: 'Price Calculator', active: '/pricing', shop, body });
+}
+
+// ---- Inventory / MRP ----
+
+function inventoryPage({ shop, materials, products, recipes, demand, low, planResult, planError }) {
+  const matRows = materials.map(m => `
+    <tr ${Number(m.stock_on_hand) <= Number(m.reorder_point) ? 'style="background:rgba(179,64,42,.08)"' : ''}>
+      <td>${esc(m.name)}${m.notes ? `<br><span class="small muted">${esc(m.notes)}</span>` : ''}</td>
+      <td class="num">${m.stock_on_hand} ${esc(m.unit)}</td>
+      <td class="num">${m.reorder_point}</td>
+      <td class="num">${m.cost_per_unit_cents != null ? money(m.cost_per_unit_cents) + ' / ' + esc(m.unit) : '—'}</td>
+      <td>
+        <form class="inline" method="post" action="/inventory/materials/${m.id}/adjust">
+          <input name="delta" type="number" step="any" style="width:80px" placeholder="+/-">
+          <button class="small secondary" type="submit">Adjust</button>
+        </form>
+        <a href="/inventory?edit_material=${m.id}">Edit</a>
+        <form class="inline" method="post" action="/inventory/materials/${m.id}/delete" onsubmit="return confirm('Delete this material and its recipe lines?')"><button class="small secondary" type="submit">Delete</button></form>
+      </td>
+    </tr>`).join('');
+  const bomRows = products.map(p => {
+    const r = recipes.find(x => x.product_title === p.title);
+    return `<tr><td>${esc(p.title)}</td><td>${r ? (r.lines || []).map(l => {
+      const m = materials.find(x => x.id === l.material_id);
+      return `${l.amount} ${m ? esc(m.unit) : ''} ${m ? esc(m.name) : '(deleted material)'}`;
+    }).join('<br>') : '<span class="muted">No recipe saved</span>'}</td>
+    <td class="num">${p.stock_on_hand ?? 0}</td>
+    <td><a href="/inventory?edit_recipe=${encodeURIComponent(p.title)}">Edit recipe</a>
+    ${r ? `<form method="post" action="/inventory/production" style="margin-top:6px">
+      <input type="hidden" name="product_title" value="${esc(p.title)}">
+      <input name="units" type="number" min="1" value="1" style="width:70px">
+      <button class="small green" type="submit">Run production</button></form>` : ''}</td></tr>`;
+  }).join('');
+  const demandHtml = demand.length
+    ? `<table><tr><th>Product</th><th class="num">Units on open orders</th></tr>${demand.map(d => `<tr><td>${esc(d.product_title)}</td><td class="num">${d.units}</td></tr>`).join('')}</table>`
+    : '<p class="muted">No open-order demand.</p>';
+  let planHtml = '';
+  if (planError) planHtml = `<div class="alert">${esc(planError)}</div>`;
+  if (planResult) {
+    planHtml = `
+    <h3>Requirements</h3>
+    ${planResult.missing_recipes.length ? `<div class="notice">No bill of materials saved for: ${planResult.missing_recipes.map(esc).join(', ')} — those products were skipped.</div>` : ''}
+    <table><tr><th>Material</th><th class="num">Required</th><th class="num">On hand</th><th class="num">Short</th></tr>
+    ${planResult.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.required} ${esc(r.unit)}</td><td class="num">${r.on_hand} ${esc(r.unit)}</td><td class="num">${r.shortage > 0 ? '<strong>' + r.shortage + ' ' + esc(r.unit) + '</strong>' : '—'}</td></tr>`).join('')}</table>
+    ${planResult.order_up.length ? `<form method="post" action="/purchase-orders/from-shortages" style="margin-top:12px">
+      ${planResult.order_up.map(r => `<input type="hidden" name="material_id" value="${r.material_id}"><input type="hidden" name="qty_${r.material_id}" value="${r.shortage}">`).join('')}
+      <label>Supplier name</label><input name="supplier" style="max-width:320px">
+      <p><button type="submit">Create draft purchase order from the shortages</button></p></form>` : '<p class="muted">Stock covers the plan — nothing to order.</p>'}`;
+  }
+  const body = `
+  <h1>Inventory / MRP</h1>
+  ${low.length ? `<div class="alert"><strong>Low stock:</strong> ${low.map(m => `${esc(m.name)} — ${m.stock_on_hand} ${esc(m.unit)} on hand (reorder at ${m.reorder_point})`).join(' · ')}</div>` : ''}
+  <h2>Raw materials</h2>
+  <table><tr><th>Material</th><th class="num">On hand</th><th class="num">Reorder at</th><th class="num">Cost</th><th></th></tr>${matRows || '<tr><td colspan="5">No materials yet.</td></tr>'}</table>
+  <div class="panel" id="material-form"><h3 style="margin-top:0">Add / edit material</h3>
+    <form method="post" action="/inventory/materials">
+      <input type="hidden" name="id" id="mat-id">
+      <div class="grid">
+        <div><label>Name</label><input name="name" id="mat-name" required></div>
+        <div><label>Unit</label><input name="unit" id="mat-unit" value="oz"></div>
+        <div><label>Stock on hand</label><input name="stock_on_hand" id="mat-stock" type="number" step="any" value="0"></div>
+        <div><label>Reorder point</label><input name="reorder_point" id="mat-reorder" type="number" step="any" value="0"></div>
+        <div><label>Cost per unit ($)</label><input name="cost" id="mat-cost" type="number" step="0.01" min="0"></div>
+        <div><label>Notes (supplier etc.)</label><input name="notes" id="mat-notes"></div>
+      </div>
+      <p><button type="submit">Save material</button></p>
+    </form>
+  </div>
+  <h2>Finished products &amp; recipes (bill of materials)</h2>
+  <table><tr><th>Product</th><th>Uses per unit</th><th class="num">Stock</th><th></th></tr>${bomRows || '<tr><td colspan="4">Add products under Products &amp; Pricing first.</td></tr>'}</table>
+  <div class="panel" id="recipe-form"><h3 style="margin-top:0">Set a recipe</h3>
+    <form method="post" action="/inventory/recipes">
+      <label>Product (exact title)</label>
+      <input name="product_title" id="recipe-title" list="product-titles" required>
+      <datalist id="product-titles">${products.map(p => `<option value="${esc(p.title)}">`).join('')}</datalist>
+      <label>Lines — one per line: Material name | Amount per unit</label>
+      <textarea name="lines_text" id="recipe-lines" rows="4" placeholder="Coconut Oil | 0.8"></textarea>
+      <p><button type="submit">Save recipe</button></p>
+    </form>
+  </div>
+  <h2>Open-order demand</h2>
+  ${demandHtml}
+  <div class="panel">
+    <h2 style="margin-top:0">Requirements planner</h2>
+    <form method="post" action="/inventory/plan">
+      <label>Plan — one per line: Product title | Quantity</label>
+      <textarea name="plan_text" rows="4" placeholder="The GOAT Soap | 20"></textarea>
+      <p><button type="submit">Calculate requirements</button></p>
+    </form>
+    ${planHtml}
+  </div>
+  <script>
+    var materials=${JSON.stringify(materials)};
+    var recipes=${JSON.stringify(recipes)};
+    var params=new URLSearchParams(location.search);
+    var em=params.get('edit_material');
+    if(em){var m=materials.find(function(x){return x.id===Number(em);});
+      if(m){document.getElementById('mat-id').value=m.id;document.getElementById('mat-name').value=m.name;
+      document.getElementById('mat-unit').value=m.unit;document.getElementById('mat-stock').value=m.stock_on_hand;
+      document.getElementById('mat-reorder').value=m.reorder_point;
+      document.getElementById('mat-cost').value=m.cost_per_unit_cents!=null?(m.cost_per_unit_cents/100):'';
+      document.getElementById('mat-notes').value=m.notes||'';
+      document.getElementById('material-form').scrollIntoView();}}
+    var er=params.get('edit_recipe');
+    if(er){document.getElementById('recipe-title').value=er;
+      var r=recipes.find(function(x){return x.product_title===er;});
+      if(r){document.getElementById('recipe-lines').value=r.lines.map(function(l){
+        var mm=materials.find(function(x){return x.id===l.material_id;});
+        return (mm?mm.name:'?')+' | '+l.amount;}).join('\\n');}
+      document.getElementById('recipe-form').scrollIntoView();}
+  </script>`;
+  return layout({ title: 'Inventory / MRP', active: '/inventory', shop, body });
+}
+
+module.exports.productsPage = productsPage;
+module.exports.pricingPage = pricingPage;
+module.exports.inventoryPage = inventoryPage;
+
+// ---- Invoices ----
+
+function invoiceTotal(inv) {
+  return (inv.items || []).reduce((s, i) => s + Number(i.price_cents || 0) * Number(i.quantity || 1), 0);
+}
+
+function invoicesPage({ shop, invoices }) {
+  const rows = invoices.map(i => `
+    <tr><td><a href="/invoices/${i.id}/print">#${i.id}</a></td><td>${esc(i.customer_name || '')}</td>
+    <td>${fmtDate(i.created_at)}${i.due_date ? `<br><span class="small muted">Due ${fmtDate(i.due_date)}</span>` : ''}</td>
+    <td><span class="badge ${i.status === 'paid' ? 'green' : i.status === 'sent' ? 'gold' : ''}">${esc(i.status)}</span></td>
+    <td class="num">${money(invoiceTotal(i))}</td>
+    <td><a href="/invoices/${i.id}/print">View / print</a> · <a href="/invoices?edit=${i.id}">Edit</a>
+    <form class="inline" method="post" action="/invoices/${i.id}/delete" onsubmit="return confirm('Delete this invoice?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const body = `
+  <h1>Invoices</h1>
+  <p><a class="btn" href="/invoices?edit=new">Write an invoice by hand</a> <span class="muted small">— or create one from any order's page.</span></p>
+  <table><tr><th>#</th><th>Customer</th><th>Dates</th><th>Status</th><th class="num">Total</th><th></th></tr>
+  ${rows || '<tr><td colspan="6">No invoices yet.</td></tr>'}</table>`;
+  return layout({ title: 'Invoices', active: '/invoices', shop, body });
+}
+
+function invoiceFormPage({ shop, invoice }) {
+  const i = invoice || { items: [] };
+  const lines = (i.items || []).map(it => `${it.quantity} | ${it.title} | ${(Number(it.price_cents || 0) / 100).toFixed(2)}`).join('\n');
+  const body = `
+  <h1>${invoice && invoice.id ? 'Edit invoice #' + invoice.id : 'New invoice'}</h1>
+  <form method="post" action="/invoices" class="panel">
+    <input type="hidden" name="id" value="${i.id || ''}">
+    <div class="grid">
+      <div><label>Customer name</label><input name="customer_name" required value="${esc(i.customer_name || '')}"></div>
+      <div><label>Customer email</label><input name="customer_email" value="${esc(i.customer_email || '')}"></div>
+      <div><label>Due date</label><input name="due_date" type="date" value="${i.due_date ? String(i.due_date).slice(0, 10) : ''}"></div>
+    </div>
+    <label>Notes</label><textarea name="notes" rows="2">${esc(i.notes || '')}</textarea>
+    <label>Line items — one per line: Quantity | Description | Price each ($)</label>
+    <textarea name="items_text" rows="5">${esc(lines)}</textarea>
+    <p><button type="submit">Save invoice (as draft)</button></p>
+  </form>`;
+  return layout({ title: 'Invoice', active: '/invoices', shop, body });
+}
+
+function invoicePrintPage({ shop, invoice }) {
+  const items = (invoice.items || []).map(it => `
+    <tr><td>${it.quantity}</td><td>${esc(it.title)}</td><td class="num">${money(it.price_cents)}</td>
+    <td class="num">${money(Number(it.price_cents || 0) * Number(it.quantity || 1))}</td></tr>`).join('');
+  const statusForm = ['draft', 'sent', 'paid', 'cancelled'].map(s =>
+    `<form class="inline" method="post" action="/invoices/${invoice.id}/status"><input type="hidden" name="status" value="${s}"><button class="small ${invoice.status === s ? '' : 'secondary'}" type="submit">${s}</button></form>`).join(' ');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Invoice #${invoice.id}</title>
+<link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
+<body><main>
+<p class="no-print">${statusForm} <button onclick="window.print()">Print</button> <a class="btn secondary" href="/invoices">Back</a></p>
+<div class="print-sheet">
+  <div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
+  <h1>Invoice #${invoice.id}</h1>
+  <p><strong>${esc(shop.from_name || shop.name)}</strong>${shop.from_address ? ` · ${esc(shop.from_address)}` : ''}${shop.from_email ? ` · ${esc(shop.from_email)}` : ''}</p>
+  <p>Bill to: <strong>${esc(invoice.customer_name || '')}</strong>${invoice.customer_email ? ` · ${esc(invoice.customer_email)}` : ''}<br>
+  Issued ${fmtDate(invoice.created_at)}${invoice.due_date ? ` · Due ${fmtDate(invoice.due_date)}` : ''} · Status: ${esc(invoice.status)}</p>
+  <table><tr><th>Qty</th><th>Description</th><th class="num">Each</th><th class="num">Amount</th></tr>${items}
+  <tr><td colspan="3"><strong>Total due</strong></td><td class="num"><strong>${money(invoiceTotal(invoice))}</strong></td></tr></table>
+  ${invoice.notes ? `<p>${esc(invoice.notes)}</p>` : ''}
+</div>
+</main></body></html>`;
+}
+
+// ---- Purchase orders ----
+
+function poTotal(po) {
+  return (po.items || []).reduce((s, i) => s + Number(i.cost_cents || 0) * Number(i.quantity || 0), 0);
+}
+
+function purchaseOrdersPage({ shop, purchaseOrders, edit }) {
+  const rows = purchaseOrders.map(p => `
+    <tr><td>#${p.id}</td><td>${esc(p.supplier || '')}</td><td>${fmtDate(p.created_at)}${p.expected_date ? `<br><span class="small muted">Expected ${fmtDate(p.expected_date)}</span>` : ''}</td>
+    <td>${(p.items || []).map(i => `${i.quantity} × ${esc(i.description)}`).join('<br>')}</td>
+    <td><span class="badge ${p.status === 'received' ? 'green' : p.status === 'ordered' ? 'gold' : ''}">${esc(p.status)}</span></td>
+    <td class="num">${money(poTotal(p))}</td>
+    <td><a href="/purchase-orders?edit=${p.id}">Edit</a>
+    <form class="inline" method="post" action="/purchase-orders/${p.id}/delete" onsubmit="return confirm('Delete this purchase order?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const e = edit || {};
+  const lines = (e.items || []).map(it => `${it.quantity} | ${it.description} | ${(Number(it.cost_cents || 0) / 100).toFixed(2)}`).join('\n');
+  const body = `
+  <h1>Purchase Orders</h1>
+  <p class="muted">Marking a PO <strong>received</strong> adds its lines that name a known material back into stock. Create one from MRP shortages in <a href="/inventory">Inventory / MRP</a>, or by hand below.</p>
+  <table><tr><th>#</th><th>Supplier</th><th>Dates</th><th>Lines</th><th>Status</th><th class="num">Total</th><th></th></tr>
+  ${rows || '<tr><td colspan="7">No purchase orders yet.</td></tr>'}</table>
+  <div class="panel">
+    <h2 style="margin-top:0">${edit ? 'Edit purchase order #' + edit.id : 'New purchase order'}</h2>
+    <form method="post" action="/purchase-orders">
+      <input type="hidden" name="id" value="${e.id || ''}">
+      <div class="grid">
+        <div><label>Supplier</label><input name="supplier" required value="${esc(e.supplier || '')}"></div>
+        <div><label>Expected date</label><input name="expected_date" type="date" value="${e.expected_date ? String(e.expected_date).slice(0, 10) : ''}"></div>
+        <div><label>Status</label><select name="status">${['draft', 'ordered', 'received', 'cancelled'].map(s => `<option value="${s}" ${e.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      </div>
+      <label>Notes</label><textarea name="notes" rows="2">${esc(e.notes || '')}</textarea>
+      <label>Lines — one per line: Quantity | Description (use the exact material name to restock it) | Cost each ($)</label>
+      <textarea name="items_text" rows="5">${esc(lines)}</textarea>
+      <p><button type="submit">Save purchase order</button></p>
+    </form>
+  </div>`;
+  return layout({ title: 'Purchase Orders', active: '/purchase-orders', shop, body });
+}
+
+// ---- Soap library ----
+
+function soapPage({ shop, recipes, edit }) {
+  const rows = recipes.map(r => {
+    const total = (r.oils || []).reduce((s, o) => s + Number(o.ounces || 0), 0);
+    return `<tr><td><strong>${esc(r.name)}</strong>${r.method === 'cold_process' && /template/i.test(r.name) ? ' <span class="badge gold">starter template</span>' : ''}<br>
+      <span class="small muted">${r.method === 'hot_process' ? 'Hot process' : 'Cold process'} · Superfat ${r.superfat_pct}% · Water ${r.water_pct_of_oils}% of oils${r.fragrance ? ' · ' + esc(r.fragrance) : ''}</span>
+      ${r.notes ? `<br><span class="small">${esc(r.notes)}</span>` : ''}</td>
+      <td>${(r.oils || []).map(o => `${esc(o.name)} — ${o.ounces} oz`).join('<br>')}</td>
+      <td class="num">${total} oz</td><td class="num" data-lye="${r.id}"></td><td class="num" data-water="${r.id}"></td>
+      <td><a href="/soap?edit=${r.id}">Edit</a>
+      <form class="inline" method="post" action="/soap/${r.id}/delete" onsubmit="return confirm('Delete this recipe?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`;
+  }).join('');
+  const e = edit || {};
+  const oilLines = (e.oils || []).map(o => `${o.name} | ${o.ounces} | ${o.sap_naoh}`).join('\n');
+  const calcScript = recipes.map(r => `
+    (function(){var oils=${JSON.stringify(r.oils || [])};
+      var raw=oils.reduce(function(s,o){return s+o.ounces*o.sap_naoh;},0);
+      var lye=raw*(1-(${Number(r.superfat_pct || 0)})/100);
+      var total=oils.reduce(function(s,o){return s+o.ounces;},0);
+      var water=total*(${Number(r.water_pct_of_oils || 0)}/100);
+      document.querySelector('[data-lye="${r.id}"]').textContent=lye.toFixed(2)+' oz';
+      document.querySelector('[data-water="${r.id}"]').textContent=water.toFixed(2)+' oz';})();`).join('\n');
+  const body = `
+  <h1>Soap Library</h1>
+  <p class="muted">Your recipes with the lye and water worked out. Always double-check lye against your own calculator before a production batch — and keep hot process and cold process workflows separate.</p>
+  <table><tr><th>Recipe</th><th>Oils</th><th class="num">Total oils</th><th class="num">NaOH</th><th class="num">Water</th><th></th></tr>
+  ${rows || '<tr><td colspan="6">No recipes saved.</td></tr>'}</table>
+  <div class="panel">
+    <h2 style="margin-top:0">${edit ? 'Edit recipe' : 'Add a recipe'}</h2>
+    <form method="post" action="/soap">
+      <input type="hidden" name="id" value="${e.id || ''}">
+      <div class="grid">
+        <div><label>Name</label><input name="name" required value="${esc(e.name || '')}"></div>
+        <div><label>Method</label><select name="method">
+          <option value="hot_process" ${e.method === 'hot_process' ? 'selected' : ''}>Hot process</option>
+          <option value="cold_process" ${e.method === 'cold_process' ? 'selected' : ''}>Cold process</option></select></div>
+        <div><label>Superfat %</label><input name="superfat_pct" type="number" step="0.1" value="${e.superfat_pct ?? 5}"></div>
+        <div><label>Water % of oils</label><input name="water_pct_of_oils" type="number" step="0.1" value="${e.water_pct_of_oils ?? 38}"></div>
+        <div><label>Fragrance</label><input name="fragrance" value="${esc(e.fragrance || '')}"></div>
+      </div>
+      <label>Oils — one per line: Name | Ounces | NaOH SAP value</label>
+      <textarea name="oils_text" rows="5" placeholder="Tallow | 10 | 0.140">${esc(oilLines)}</textarea>
+      <label>Notes</label><textarea name="notes" rows="2">${esc(e.notes || '')}</textarea>
+      <p><button type="submit">Save recipe</button> <span id="live-calc" class="muted"></span></p>
+    </form>
+  </div>
+  <script>
+  ${calcScript}
+  var form=document.querySelector('form[action="/soap"]');
+  function liveCalc(){
+    var text=form.querySelector('[name="oils_text"]').value.split('\\n');
+    var raw=0,total=0;
+    text.forEach(function(line){var p=line.split('|');if(p.length>=3){var oz=parseFloat(p[1])||0;var sap=parseFloat(p[2])||0;total+=oz;raw+=oz*sap;}});
+    var sf=parseFloat(form.querySelector('[name="superfat_pct"]').value||'0');
+    var wp=parseFloat(form.querySelector('[name="water_pct_of_oils"]').value||'0');
+    var lye=raw*(1-sf/100), water=total*(wp/100);
+    document.getElementById('live-calc').textContent= total?('Live check: '+total.toFixed(2)+' oz oils → '+lye.toFixed(2)+' oz NaOH, '+water.toFixed(2)+' oz water'):'';
+  }
+  form.addEventListener('input',liveCalc); liveCalc();
+  </script>`;
+  return layout({ title: 'Soap Library', active: '/soap', shop, body });
+}
+
+// ---- Reports ----
+
+function reportsPage({ shop, report, filters, products, costs, costEdit }) {
+  const f = filters;
+  const platformOpts = ['<option value="">All channels</option>']
+    .concat(PLATFORMS.map(p => `<option value="${p.key}" ${f.platform === p.key ? 'selected' : ''}>${p.label}</option>`)).join('');
+  const productOpts = ['<option value="">All products</option>']
+    .concat([...new Set(products.map(p => p.title))].map(t => `<option value="${esc(t)}" ${f.product === t ? 'selected' : ''}>${esc(t)}</option>`)).join('');
+  const sumTable = (title, rows, keyLabel) => rows.length ? `
+    <h3>${title}</h3>
+    <table><tr><th>${keyLabel}</th><th class="num">Orders</th><th class="num">Units</th><th class="num">Revenue</th></tr>
+    ${rows.map(r => `<tr><td>${esc(r.key === r.key.toLowerCase() && PLATFORMS.some(p => p.key === r.key) ? platformLabel(r.key) : r.key)}</td><td class="num">${r.orders}</td><td class="num">${r.units}</td><td class="num">${money(r.revenue_cents)}</td></tr>`).join('')}</table>` : '';
+  const profitNote = report.gross_profit_cents === null
+    ? '<div class="notice">Profit is <strong>unavailable</strong>: no order lines in this range match a product record with a saved cost. Add costs under Products &amp; Pricing and profit will appear — Vendabago never guesses.</div>'
+    : report.gross_profit_partial
+      ? `<div class="notice">Profit is <strong>partial</strong>: ${report.uncosted_lines} order line(s) have no saved product cost, so they are left out of the profit figure.</div>`
+      : '';
+  const costRows = costs.map(c => `
+    <tr><td>${esc(c.month)}</td><td>${esc(platformLabel(c.platform))}</td><td>${esc(c.label || '')}</td>
+    <td class="num">${money(c.amount_cents)}</td>
+    <td><form class="inline" method="post" action="/reports/costs/${c.id}/delete" onsubmit="return confirm('Delete this cost entry?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const body = `
+  <h1>Reports</h1>
+  <form class="filters" method="get" action="/reports">
+    <div><label>From</label><input type="date" name="from" value="${esc(f.from || '')}"></div>
+    <div><label>To</label><input type="date" name="to" value="${esc(f.to || '')}"></div>
+    <div><label>Channel</label><select name="platform">${platformOpts}</select></div>
+    <div><label>Ship-to state</label><input name="state" value="${esc(f.state || '')}" placeholder="e.g. TN" style="width:90px"></div>
+    <div><label>Product</label><select name="product">${productOpts}</select></div>
+    <div><button type="submit">Run report</button></div>
+  </form>
+  <div class="cards">
+    <div class="card"><div class="big">${report.order_count}</div><div class="label">Orders</div></div>
+    <div class="card"><div class="big">${money(report.revenue_cents)}</div><div class="label">Revenue</div></div>
+    <div class="card"><div class="big">${report.gross_profit_cents === null ? '—' : money(report.gross_profit_cents)}</div><div class="label">Gross profit${report.gross_profit_partial ? ' (partial)' : ''}</div></div>
+    <div class="card"><div class="big">${report.net_profit_cents === null ? '—' : money(report.net_profit_cents)}</div><div class="label">Net after platform costs</div></div>
+  </div>
+  ${profitNote}
+  ${sumTable('By channel', report.by_platform, 'Channel')}
+  ${sumTable('By state', report.by_state, 'State')}
+  ${sumTable('By region', report.by_region, 'Region')}
+  ${sumTable('By day', report.by_day, 'Day')}
+  ${report.top_products.length ? `<h3>Top products</h3>
+    <table><tr><th>Product</th><th class="num">Units</th><th class="num">Revenue</th><th>By channel</th></tr>
+    ${report.top_products.map(p => `<tr><td>${esc(p.title)}</td><td class="num">${p.units}</td><td class="num">${money(p.revenue_cents)}</td>
+      <td class="small">${Object.entries(p.channels).map(([k, v]) => `${platformLabel(k)}: ${v}`).join(' · ')}</td></tr>`).join('')}</table>` : ''}
+  <h2>Monthly platform costs</h2>
+  <p class="muted">Shop fees, subscriptions, listing costs — subtracted from gross profit for the net figure above.</p>
+  <table><tr><th>Month</th><th>Channel</th><th>What</th><th class="num">Amount</th><th></th></tr>
+  ${costRows || '<tr><td colspan="5">No cost entries yet.</td></tr>'}</table>
+  <div class="panel"><h3 style="margin-top:0">Add a cost entry</h3>
+    <form method="post" action="/reports/costs">
+      <div class="grid">
+        <div><label>Month (YYYY-MM)</label><input name="month" required placeholder="2026-12" value="${esc((costEdit || {}).month || todayISO().slice(0, 7))}"></div>
+        <div><label>Channel</label><select name="platform">${PLATFORMS.map(p => `<option value="${p.key}">${p.label}</option>`).join('')}</select></div>
+        <div><label>What</label><input name="label" placeholder="Shop subscription"></div>
+        <div><label>Amount ($)</label><input name="amount" type="number" step="0.01" min="0" required></div>
+      </div>
+      <p><button type="submit">Save cost</button></p>
+    </form>
+  </div>`;
+  return layout({ title: 'Reports', active: '/reports', shop, body });
+}
+
+// ---- Settings ----
+
+const PLANS = [
+  { key: 'starter', name: 'Starter', price: 13, blurb: 'All your orders in one spot, new-order notifications, packing lists, and basic sales reports. Built so a brand-new seller can afford to start organised.' },
+  { key: 'seller', name: 'Seller', price: 25, blurb: 'Everything in Starter, plus the custom packing-slip designer, carrier shipping estimates from your own rate cards, the full report builder with graphs, what\'s-selling-where, the platform cost tracker, gross & net profit, the pricing calculator with customer tiers, and invoice creation.' },
+  { key: 'shopkeeper', name: 'Shopkeeper', price: 40, blurb: 'Everything in Seller, plus full MRP inventory, region & state reports, the New Year price planner, purchase orders, the soap recipe calculator and recipe library, and Tillie, your AI assistant.' },
+];
+
+function settingsPage({ shop, designs, pricing, rateCards }) {
+  const planCards = PLANS.map(p => `
+    <div class="card" style="${shop.plan === p.key ? 'border-color:var(--avocado);border-width:2px' : ''}">
+      <div class="display" style="font-size:1.2rem">${p.name}</div>
+      <div class="big">$${p.price}<span class="small muted">/mo</span></div>
+      <p class="small">${esc(p.blurb)}</p>
+      ${shop.plan === p.key ? '<span class="badge green">Your plan</span>' : `<form method="post" action="/settings/plan"><input type="hidden" name="plan" value="${p.key}"><button class="small secondary" type="submit">Use this plan</button></form>`}
+    </div>`).join('');
+  const designRows = designs.map(d => `
+    <tr><td>${esc(d.name)}${d.is_default ? ' <span class="badge green">default</span>' : ''}</td>
+      <td><span style="display:inline-block;width:18px;height:18px;border-radius:4px;background:${esc(d.accent_color)};vertical-align:middle"></span> ${esc(d.accent_color)}</td>
+      <td>${esc(d.thank_you || '')}</td><td>${esc(d.footer || '')}</td>
+      <td>${d.show_prices !== false ? 'Prices on' : 'Prices off'}</td>
+      <td><a href="/settings?edit_design=${d.id}">Edit</a>
+      <form class="inline" method="post" action="/settings/designs/${d.id}/delete" onsubmit="return confirm('Delete this design?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const rateRows = rateCards.map(c => `
+    <tr><td>${esc(c.carrier)}</td><td>${esc(c.service)}</td><td class="num">${c.max_weight_oz} oz</td><td class="num">${money(c.price_cents)}</td>
+    <td><form class="inline" method="post" action="/settings/rate-cards/${c.id}/delete" onsubmit="return confirm('Delete this rate card?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const body = `
+  <h1>Settings</h1>
+  <h2>Your plan</h2>
+  <div class="cards">${planCards}</div>
+  <p class="muted small">Plans are shown for the record — in your own copy, features are not locked by plan. Plan locking and Stripe billing arrive with the public launch.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2 style="margin-top:0">Shop</h2>
+      <form method="post" action="/settings/shop">
+        <label>Shop name</label><input name="name" value="${esc(shop.name)}">
+        <label>From name (packing slips)</label><input name="from_name" value="${esc(shop.from_name || '')}">
+        <label>From email</label><input name="from_email" value="${esc(shop.from_email || '')}">
+        <label>From town / address line</label><input name="from_address" value="${esc(shop.from_address || '')}">
+        <label>From ZIP</label><input name="from_zip" value="${esc(shop.from_zip || '')}">
+        <p><button type="submit">Save shop</button></p>
+      </form>
+    </div>
+    <div class="panel">
+      <h2 style="margin-top:0">Assistant</h2>
+      <form method="post" action="/settings/assistant">
+        <label>Assistant name</label><input name="assistant_name" value="${esc(shop.assistant_name || 'Tillie')}">
+        <p><button type="submit">Rename</button></p>
+      </form>
+      <h2>Vendor insurance</h2>
+      <p class="small">Market liability cover, the kind you already carry for fairs:</p>
+      <p><a class="btn secondary" href="https://www.simplybusiness.com/cs/welcome/vendor-insurance/" target="_blank" rel="noopener">Simply Business — vendor insurance</a></p>
+      <h2>Find markets</h2>
+      <p class="small">Fairs, markets, festivals and pop-ups taking vendor applications:</p>
+      <p><a class="btn secondary" href="https://vendorsmap.com" target="_blank" rel="noopener">VendorsMap — find markets</a></p>
+    </div>
+  </div>
+  <div class="panel">
+    <h2 style="margin-top:0">Pricing — customer tiers</h2>
+    <form method="post" action="/settings/pricing">
+      <div class="grid">
+        ${TIERS.map(t => `<div><label>${t.label} — % off Retail</label><input name="${t.setting}" type="number" step="0.01" min="0" max="100" value="${pricing[t.setting]}"></div>`).join('')}
+        <div><label>New Year increase %</label><input name="new_year_increase_pct" type="number" step="0.1" min="0" value="${pricing.new_year_increase_pct}"></div>
+        <div><label>Current bar weight (oz)</label><input name="current_bar_oz" type="number" step="0.1" min="0" value="${pricing.current_bar_oz ?? ''}"></div>
+        <div><label>New bar weight (oz)</label><input name="new_bar_oz" type="number" step="0.1" min="0" value="${pricing.new_bar_oz ?? ''}"></div>
+      </div>
+      <label style="font-weight:400"><input type="checkbox" name="recalc" value="yes" style="width:auto"> Recalculate every product's tier prices from Retail with these breaks</label>
+      <p><button type="submit">Save pricing</button></p>
+    </form>
+  </div>
+  <h2>Packing-slip designs</h2>
+  <table><tr><th>Name</th><th>Accent</th><th>Thank-you line</th><th>Footer</th><th>Prices</th><th></th></tr>
+  ${designRows || '<tr><td colspan="6">No designs.</td></tr>'}</table>
+  <div class="panel"><h3 style="margin-top:0">Add / edit design</h3>
+    <form method="post" action="/settings/designs">
+      <input type="hidden" name="id" id="design-id">
+      <div class="grid">
+        <div><label>Name</label><input name="name" id="design-name" required></div>
+        <div><label>Accent colour</label><input name="accent_color" id="design-accent" type="color" value="#b45309"></div>
+        <div><label>Thank-you line</label><input name="thank_you" id="design-thanks"></div>
+        <div><label>Footer</label><input name="footer" id="design-footer"></div>
+      </div>
+      <label style="font-weight:400"><input type="checkbox" name="show_prices" value="yes" id="design-prices" style="width:auto" checked> Show prices on slips</label>
+      <label style="font-weight:400"><input type="checkbox" name="is_default" value="yes" id="design-default" style="width:auto"> Make this the default design</label>
+      <p><button type="submit">Save design</button></p>
+    </form>
+  </div>
+  <h2>Shipping rate cards</h2>
+  <p class="muted">Your own carrier prices, used for the estimates on order pages. Estimates only — not live quotes.</p>
+  <table><tr><th>Carrier</th><th>Service</th><th class="num">Up to</th><th class="num">Price</th><th></th></tr>
+  ${rateRows || '<tr><td colspan="5">No rate cards yet.</td></tr>'}</table>
+  <div class="panel"><h3 style="margin-top:0">Add a rate card</h3>
+    <form method="post" action="/settings/rate-cards">
+      <div class="grid">
+        <div><label>Carrier</label><input name="carrier" required placeholder="USPS"></div>
+        <div><label>Service</label><input name="service" required placeholder="Ground Advantage"></div>
+        <div><label>Up to weight (oz)</label><input name="max_weight_oz" type="number" step="0.1" min="0" required></div>
+        <div><label>Price ($)</label><input name="price" type="number" step="0.01" min="0" required></div>
+      </div>
+      <p><button type="submit">Save rate card</button></p>
+    </form>
+  </div>
+  <script>
+    var designs=${JSON.stringify(designs)};
+    var ed=new URLSearchParams(location.search).get('edit_design');
+    if(ed){var d=designs.find(function(x){return x.id===Number(ed);});
+      if(d){document.getElementById('design-id').value=d.id;document.getElementById('design-name').value=d.name;
+      document.getElementById('design-accent').value=d.accent_color;document.getElementById('design-thanks').value=d.thank_you||'';
+      document.getElementById('design-footer').value=d.footer||'';
+      document.getElementById('design-prices').checked=d.show_prices!==false;
+      document.getElementById('design-default').checked=!!d.is_default;}}
+  </script>`;
+  return layout({ title: 'Settings', active: '/settings', shop, body });
+}
+
+function loginPage(error) {
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Vendabago</title>
+<link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
+<main style="max-width:420px">
+  <h1 style="text-align:center">Venda<span style="color:var(--orange)">bago</span></h1>
+  <div class="panel">
+    ${error ? '<div class="alert">That password did not match. Try again.</div>' : ''}
+    <form method="post" action="/login">
+      <label>Shop password</label><input type="password" name="password" required autofocus>
+      <p><button type="submit" style="width:100%">Sign in</button></p>
+    </form>
+  </div>
+</main></body></html>`;
+}
+
+module.exports.invoicesPage = invoicesPage;
+module.exports.invoiceFormPage = invoiceFormPage;
+module.exports.invoicePrintPage = invoicePrintPage;
+module.exports.invoiceTotal = invoiceTotal;
+module.exports.purchaseOrdersPage = purchaseOrdersPage;
+module.exports.poTotal = poTotal;
+module.exports.soapPage = soapPage;
+module.exports.reportsPage = reportsPage;
+module.exports.settingsPage = settingsPage;
+module.exports.loginPage = loginPage;
+module.exports.PLANS = PLANS;

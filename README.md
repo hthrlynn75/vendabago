@@ -1,0 +1,126 @@
+# Vendabago — standalone build
+
+Every marketplace order in one spot: Etsy, TikTok Shop, Lemon8, Vinted,
+Whatnot, Facebook, Instagram, your website (WooCommerce), Shopify, eBay —
+with packing slips, shipping estimates from your own rate cards, sales and
+profit reports, a pricing calculator with customer tiers, MRP inventory,
+invoices, purchase orders, a soap recipe library, and Tillie, the shop
+assistant who answers from your own numbers.
+
+This is the standalone version of Vendabago, packaged to deploy on
+[Render](https://render.com) (web service + Postgres) under
+**vendabago.com** / **vendabago.app**. It ships seeded with the shop's real
+orders, materials, soap recipes, pricing breaks, and packing-slip design
+from the original build.
+
+## Run it locally (no setup)
+
+```bash
+npm install
+npm start
+```
+
+Open http://localhost:3000. With no environment set, the app uses a local
+file store (`data/store.json`) and runs open (no password). Your seeded
+orders, recipes, and settings are already in it.
+
+## Configuration
+
+| Variable | What it does |
+| --- | --- |
+| `PORT` | Port to listen on. Render sets this automatically. |
+| `DATABASE_URL` | Postgres connection string. When set, all data lives in Postgres; when unset, the local file store is used. |
+| `APP_PASSWORD` | The shop sign-in password. **Set this before going live** — without it the app is open to anyone with the link. |
+| `SESSION_SECRET` | Signs the sign-in cookie. Render generates one via the blueprint. |
+| `DATA_DIR` | Optional: folder for the local file store (dev only). |
+
+See `.env.example`.
+
+## Deploy to Render (exact steps)
+
+You need: a Render account, this codebase in a Git repo Render can see
+(GitHub/GitLab), and access to the Porkbun account that holds
+vendabago.com and vendabago.app.
+
+1. **Put the code in a repo.** Commit this folder to a GitHub (or GitLab)
+   repository. `data/` and `.env` are git-ignored on purpose — production
+   data lives in Postgres, never in the repo.
+2. **Create the Blueprint.** In the Render dashboard: **New → Blueprint**,
+   pick the repo. Render reads `render.yaml` and proposes one web service
+   (`vendabago`, Starter plan, ~$7/mo) and one Postgres database
+   (`vendabago-db`, Basic 256 MB, ~$6/mo). Apply it.
+3. **Set the password.** The blueprint leaves `APP_PASSWORD` unset on
+   purpose. In the web service → **Environment**, set `APP_PASSWORD` to a
+   strong password. This is the shop's sign-in for now (see "Access"
+   below). Save — the service redeploys.
+4. **First visit.** Open the service's `onrender.com` URL, sign in with
+   `APP_PASSWORD`, and check the dashboard: your seeded orders, materials,
+   soap recipes, pricing breaks, and the Classic slip design are already
+   there (seeding happens once, on first boot, only when the database is
+   empty).
+5. **Add the custom domains.** In the web service → **Settings → Custom
+   Domains**, add `vendabago.com`, `www.vendabago.com`, and
+   `vendabago.app`. Render shows a DNS target for each and verifies them
+   automatically once DNS is in place; HTTPS certificates are issued by
+   Render for free.
+6. **Point Porkbun DNS at Render.** In Porkbun → vendabago.com → DNS:
+   - Add an **ALIAS** record for the root (`@`) pointing to the target
+     Render shows for `vendabago.com` (Porkbun supports ALIAS at the root;
+     a plain A record will not work for Render).
+   - Add a **CNAME** record for `www` pointing to the target Render shows
+     for `www.vendabago.com`.
+   Repeat for vendabago.app (ALIAS for `@`, CNAME for `www`) if you want
+   both domains live; otherwise set vendabago.app to redirect to
+   vendabago.com in Porkbun.
+   DNS can take a few minutes to a few hours to propagate. Render flips
+   each domain to "Verified" and starts serving HTTPS on its own.
+7. **Sanity-check on the real domain.** Sign in at https://vendabago.com,
+   open an order, print a packing slip, run the price calculator
+   ($8.00 retail should show Friends $4.00 and Wholesale $4.50).
+
+## Access — what this phase is (and isn't)
+
+This build is **single-shop**: one password (`APP_PASSWORD`) guards the
+whole app, and every feature works regardless of the plan shown in
+Settings — plans (Starter $13/mo, Seller $25/mo, Shopkeeper $40/mo) are
+presented and recorded, not enforced.
+
+**Not built yet — that's the launch phase:**
+
+- Multi-user accounts (one login per seller, each with their own shop data)
+- Stripe subscription billing for the three plans, and plan-based feature
+  locking
+- Automatic order feeds (the original Muse build read order emails and
+  Shopify; here, orders arrive by manual entry until the feeds are wired)
+
+Do not sell subscriptions or invite other sellers until the launch phase
+is built.
+
+## Data & seeding
+
+`seed/*.json` holds the one-time seed: the shop record, the Classic
+packing-slip design, pricing breaks (Friends 50% off, Wholesale 43.75% off,
+Tier 1 30%, Tier 2 20%, Tier 3 10%, New Year plan +30%), 14 orders, one
+material (Coconut Oil), and two soap recipes — the real hot-process master
+base and a clearly labelled cold-process starter template (the template is
+a starting point, **not** a production recipe).
+
+Products, bills of materials, rate cards, invoices, purchase orders, and
+platform costs start empty — in the original build those were never filled
+in either. Costs are never invented: report lines without a saved product
+cost show profit as unavailable or partial.
+
+## Layout
+
+```
+server.js          entry point (PORT, DATABASE_URL)
+render.yaml        Render blueprint: web service + Postgres
+seed/              one-time seed data (JSON)
+src/store.js       data layer — Postgres (DATABASE_URL) or local file store
+src/util.js        money, channels, regions, tier math, soap lye math
+src/logic.js       reports, MRP planning/production, shipping estimates
+src/tillie.js      Tillie — rule-based answers from the shop's own data
+src/views.js       server-rendered pages (Winnebago palette, light/dark)
+src/app.js         Express routes
+public/style.css   the 1970s Winnebago theme
+```

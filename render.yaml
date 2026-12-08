@@ -1,0 +1,25 @@
+# Render blueprint for Vendabago: one web service + one Postgres database.
+# Deploy: Render dashboard -> New -> Blueprint -> pick the repo -> Apply.
+services:
+  - type: web
+    name: vendabago
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: vendabago-db
+          property: connectionString
+      - key: APP_PASSWORD
+        sync: false # set this in the Render dashboard — it is the shop sign-in password
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+databases:
+  - name: vendabago-db
+    plan: basic-256mb
+    databaseName: vendabago
+    user: vendabago
