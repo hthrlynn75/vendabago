@@ -45,14 +45,39 @@ function parseLines(text, kind) {
 
 async function allData(store) {
   const [shop, pricing, designs, orders, products, materials, recipes, soapRecipes,
-    rateCards, invoices, purchaseOrders, platformCosts] = await Promise.all([
+    rateCards, invoices, purchaseOrders, platformCosts, lots] = await Promise.all([
     store.getMeta('shop'), store.getMeta('pricing'),
     store.list('designs'), store.list('orders'), store.list('products'),
     store.list('materials'), store.list('recipes'), store.list('soap_recipes'),
     store.list('rate_cards'), store.list('invoices'), store.list('purchase_orders'),
-    store.list('platform_costs'),
+    store.list('platform_costs'), store.list('lots'),
   ]);
-  return { shop, pricing, designs, orders, products, materials, recipes, soapRecipes, rateCards, invoices, purchaseOrders, platformCosts };
+  return { shop, pricing, designs, orders, products, materials, recipes, soapRecipes, rateCards, invoices, purchaseOrders, platformCosts, lots };
+}
+
+// The one status-change path for orders, used by the single-order form AND
+// the bulk status bar so both behave identically. Moving an order into
+// shipped/completed drains its products' lots FIFO (oldest first) and stamps
+// the allocations on the order. Best-effort by design: a lot problem must
+// never block an order update, and products with no lot ship with none.
+async function applyOrderStatus(store, order, newStatus) {
+  const wasFinal = order.status === 'shipped' || order.status === 'completed';
+  const isFinal = newStatus === 'shipped' || newStatus === 'completed';
+  order.status = newStatus;
+  if (isFinal && !wasFinal && !(order.lot_allocations && order.lot_allocations.length)) {
+    try {
+      const lots = await store.list('lots');
+      const plan = logic.planLotAllocation(lots, order);
+      for (const dec of plan.decrements) {
+        await store.update('lots', dec.lot.id, { ...dec.lot, units_remaining: dec.new_remaining });
+      }
+      if (plan.allocations.length) order.lot_allocations = plan.allocations;
+    } catch (err) {
+      console.error('Lot allocation failed (order update continues):', err);
+    }
+  }
+  await store.update('orders', order.id, order);
+  return order;
 }
 
 function createApp() {
@@ -116,7 +141,28 @@ function createApp() {
         String(o.external_id || '').includes(q) ||
         (o.items || []).some(i => i.title.toLowerCase().includes(q)));
     }
-    res.send(views.ordersPage({ shop: d.shop, orders, filters }));
+    res.send(views.ordersPage({ shop: d.shop, orders, filters, msg: req.query.msg || '' }));
+  }));
+
+  // Bulk status: tick any rows on the orders list and set them all to one
+  // status. Goes through applyOrderStatus, the same path as a single-order
+  // update, so lot FIFO allocation fires per order exactly the same way.
+  app.post('/orders/bulk-status', wrap(async (req, res) => {
+    const status = req.body.status || '';
+    if (!util.ORDER_STATUSES.includes(status)) return res.redirect('/orders');
+    const ids = [].concat(req.body.order_ids || []).map(Number).filter(n => n > 0);
+    let updated = 0;
+    for (const id of ids) {
+      const order = await store.get('orders', id);
+      if (!order) continue;
+      await applyOrderStatus(store, order, status);
+      updated += 1;
+    }
+    const label = status.charAt(0).toUpperCase() + status.slice(1);
+    const msg = updated
+      ? `${updated} order${updated === 1 ? '' : 's'} updated to ${label}`
+      : 'No orders were selected';
+    res.redirect('/orders?msg=' + encodeURIComponent(msg));
   }));
 
   app.get('/orders/new', wrap(async (req, res) => {
@@ -157,12 +203,11 @@ function createApp() {
   app.post('/orders/:id/update', wrap(async (req, res) => {
     const order = await store.get('orders', req.params.id);
     if (!order) return res.status(404).send('Order not found');
-    order.status = req.body.status || order.status;
     order.carrier = req.body.carrier || null;
     order.tracking_number = req.body.tracking_number || null;
     order.notes = req.body.notes || '';
     order.seen = true;
-    await store.update('orders', order.id, order);
+    await applyOrderStatus(store, order, req.body.status || order.status);
     res.redirect('/orders/' + order.id);
   }));
 
@@ -272,6 +317,7 @@ function createApp() {
       name: (b.name || '').trim(), unit: b.unit || 'oz',
       stock_on_hand: Number(b.stock_on_hand || 0), reorder_point: Number(b.reorder_point || 0),
       cost_per_unit_cents: b.cost === '' || b.cost === undefined ? null : centsOf(b.cost),
+      lot_number: (b.lot_number || '').trim() || null,
       notes: b.notes || '',
     };
     if (b.id) {
@@ -342,10 +388,51 @@ function createApp() {
     if (product) {
       await store.update('products', product.id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) + units });
     }
-    const note = plan.shortages.length
+    // Record the batch as a lot: what went in (with each material's supplier
+    // lot number snapshotted now), how many came out, and when it's ready.
+    // Best-effort like shipping allocation — a lot hiccup never undoes a run.
+    let lotNote = '';
+    try {
+      const producedAt = util.todayISO();
+      const lot = await store.insert('lots', {
+        lot_code: logic.nextLotCode(d.lots, title, producedAt),
+        product_title: title,
+        units_produced: units,
+        units_remaining: units,
+        produced_at: producedAt,
+        cure_ready_at: req.body.cure_ready_at || null,
+        materials_used: plan.deductions.map(ded => ({
+          material_id: ded.material.id,
+          name: ded.material.name,
+          amount_used: ded.take,
+          unit: ded.material.unit,
+          material_lot_number: ded.material.lot_number || null,
+        })),
+        notes: req.body.production_notes || '',
+      });
+      lotNote = ` Lot ${lot.lot_code} recorded.`;
+    } catch (err) {
+      console.error('Lot creation failed (production run continues):', err);
+    }
+    const note = (plan.shortages.length
       ? `Ran ${units} × ${title}. Short on: ${plan.shortages.map(s => `${s.name} (${s.missing} ${s.unit} missing — used what was on hand)`).join(', ')}.`
-      : `Ran ${units} × ${title} — all materials covered.`;
+      : `Ran ${units} × ${title} — all materials covered.`) + lotNote;
     return inventoryRender(req, res, { planError: note });
+  }));
+
+  // --- lots ---
+  app.get('/lots', wrap(async (req, res) => {
+    const d = await allData(store);
+    const lots = [...d.lots].sort((a, b) =>
+      String(b.produced_at || '').localeCompare(String(a.produced_at || '')) || (b.id - a.id));
+    res.send(views.lotsPage({ shop: d.shop, lots, today: util.todayISO() }));
+  }));
+
+  app.get('/lots/:id', wrap(async (req, res) => {
+    const lot = await store.get('lots', req.params.id);
+    if (!lot) return res.status(404).send('Lot not found');
+    const d = await allData(store);
+    res.send(views.lotDetailPage({ shop: d.shop, lot, today: util.todayISO() }));
   }));
 
   // --- invoices ---

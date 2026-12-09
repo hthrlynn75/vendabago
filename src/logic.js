@@ -155,6 +155,78 @@ function estimateShipping(rateCards, weightOz) {
     .sort((a, b) => a.price_cents - b.price_cents);
 }
 
+// --- Lot tracking ---
+// Lot codes look like GOAT-261209-A: a product prefix, the production date
+// (YYMMDD), and a letter sequence so codes never collide within a day.
+
+// Prefix = first meaningful word of the product title (a leading "The" is
+// skipped), letters only, uppercase, max 4 chars. "The GOAT" -> "GOAT".
+function lotPrefix(productTitle) {
+  const words = String(productTitle || '').split(/\s+/).filter(Boolean);
+  const word = (words.length > 1 && words[0].toLowerCase() === 'the') ? words[1] : (words[0] || 'LOT');
+  return (word.replace(/[^A-Za-z]/g, '').toUpperCase() || 'LOT').slice(0, 4);
+}
+
+// 0 -> A, 25 -> Z, 26 -> AA, 27 -> AB ...
+function seqLetters(n) {
+  let s = '';
+  let x = Number(n) || 0;
+  do { s = String.fromCharCode(65 + (x % 26)) + s; x = Math.floor(x / 26) - 1; } while (x >= 0);
+  return s;
+}
+
+function nextLotCode(existingLots, productTitle, producedAt) {
+  const prefix = lotPrefix(productTitle);
+  const day = String(producedAt || '').slice(0, 10); // YYYY-MM-DD
+  const yymmdd = day.slice(2, 4) + day.slice(5, 7) + day.slice(8, 10);
+  const used = new Set((existingLots || []).map(l => l.lot_code));
+  // Start from the count of same-prefix lots made that day, then bump until
+  // the code is unique — collision-free even if two products share a prefix.
+  let n = (existingLots || []).filter(l =>
+    lotPrefix(l.product_title) === prefix && String(l.produced_at || '').slice(0, 10) === day).length;
+  let code = `${prefix}-${yymmdd}-${seqLetters(n)}`;
+  while (used.has(code)) { n += 1; code = `${prefix}-${yymmdd}-${seqLetters(n)}`; }
+  return code;
+}
+
+function lotStatus(lot, today) {
+  if (Number(lot.units_remaining || 0) <= 0) return 'Depleted';
+  if (lot.cure_ready_at && String(lot.cure_ready_at).slice(0, 10) > String(today || '').slice(0, 10)) return 'Curing';
+  return 'Ready';
+}
+
+// FIFO lot allocation for an order: oldest lot of each ordered product is
+// drained first. Pure — returns the allocations to stamp on the order and
+// the per-lot decrements to apply. Products with no lot simply allocate
+// nothing (shipping is never blocked).
+function planLotAllocation(lots, order) {
+  const remaining = new Map((lots || []).map(l => [l.id, Number(l.units_remaining || 0)]));
+  const sorted = [...(lots || [])].sort((a, b) =>
+    String(a.produced_at || '').localeCompare(String(b.produced_at || '')) || (a.id - b.id));
+  const allocations = [];
+  for (const item of order.items || []) {
+    let need = Number(item.quantity || 1);
+    for (const lot of sorted) {
+      if (need <= 0) break;
+      if (lot.product_title !== item.title) continue;
+      const avail = remaining.get(lot.id) || 0;
+      if (avail <= 0) continue;
+      const take = Math.min(avail, need);
+      remaining.set(lot.id, avail - take);
+      need -= take;
+      allocations.push({ lot_id: lot.id, lot_code: lot.lot_code, product_title: item.title, units: take });
+    }
+  }
+  const decrements = [];
+  for (const lot of lots || []) {
+    const nr = remaining.get(lot.id);
+    if (nr !== undefined && nr !== Number(lot.units_remaining || 0)) {
+      decrements.push({ lot, new_remaining: nr });
+    }
+  }
+  return { allocations, decrements };
+}
+
 function lowStock(materials) {
   return materials.filter(m => Number(m.stock_on_hand || 0) <= Number(m.reorder_point || 0));
 }
@@ -171,4 +243,7 @@ function openDemand(orders) {
     .sort((a, b) => b.units - a.units);
 }
 
-module.exports = { buildReport, planRequirements, planProduction, estimateShipping, lowStock, openDemand };
+module.exports = {
+  buildReport, planRequirements, planProduction, estimateShipping, lowStock, openDemand,
+  lotPrefix, nextLotCode, lotStatus, planLotAllocation,
+};

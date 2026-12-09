@@ -4,6 +4,7 @@ const {
   money, esc, PLATFORMS, platformLabel, sourceLabel, ORDER_STATUSES,
   TIERS, fmtDate, todayISO,
 } = require('./util');
+const { lotStatus } = require('./logic');
 
 const NAV = [
   ['/', 'Dashboard'],
@@ -11,6 +12,7 @@ const NAV = [
   ['/products', 'Products & Pricing'],
   ['/pricing', 'Price Calculator'],
   ['/inventory', 'Inventory / MRP'],
+  ['/lots', 'Lots'],
   ['/invoices', 'Invoices'],
   ['/purchase-orders', 'Purchase Orders'],
   ['/soap', 'Soap Library'],
@@ -105,13 +107,15 @@ function dashboardPage({ shop, orders, materials, low, toPack, revenueCents, des
   return layout({ title: 'Dashboard', active: '/', shop, body });
 }
 
-function ordersPage({ shop, orders, filters }) {
+function ordersPage({ shop, orders, filters, msg }) {
   const platformOpts = ['<option value="">All channels</option>']
     .concat(PLATFORMS.map(p => `<option value="${p.key}" ${filters.platform === p.key ? 'selected' : ''}>${p.label}</option>`)).join('');
   const statusOpts = ['<option value="">Any status</option>']
     .concat(ORDER_STATUSES.map(s => `<option value="${s}" ${filters.status === s ? 'selected' : ''}>${s}</option>`)).join('');
+  const bulkStatusOpts = ORDER_STATUSES.map(s => `<option value="${s}">${s}</option>`).join('');
   const rows = orders.map(o => `
     <tr>
+      <td><input type="checkbox" class="order-check" name="order_ids" value="${o.id}"></td>
       <td><a href="/orders/${o.id}">#${esc(o.external_id || o.id)}</a></td>
       <td>${esc(platformLabel(o.platform))}<br><span class="small muted">${esc(sourceLabel(o.source))}</span></td>
       <td>${esc(o.customer_name || '')}<br><span class="small muted">${esc(o.ship_city || '')}${o.ship_state ? ', ' + esc(o.ship_state) : ''}</span></td>
@@ -122,6 +126,7 @@ function ordersPage({ shop, orders, filters }) {
     </tr>`).join('');
   const body = `
   <h1>Orders</h1>
+  ${msg ? `<div class="notice">${esc(msg)}</div>` : ''}
   <form class="filters" method="get" action="/orders">
     <div><label>Channel</label><select name="platform">${platformOpts}</select></div>
     <div><label>Status</label><select name="status">${statusOpts}</select></div>
@@ -130,7 +135,31 @@ function ordersPage({ shop, orders, filters }) {
     <div><a class="btn secondary" href="/orders/new">Add an order by hand</a></div>
   </form>
   <p class="muted">${orders.length} order${orders.length === 1 ? '' : 's'} shown. Channel feeds: ${PLATFORMS.map(p => `${p.label} — ${p.feed}`).join(' · ')}</p>
-  <table><tr><th>Order</th><th>Channel</th><th>Customer</th><th>Items</th><th>Placed</th><th>Status</th><th class="num">Total</th></tr>${rows || '<tr><td colspan="7">No orders match.</td></tr>'}</table>`;
+  <form method="post" action="/orders/bulk-status">
+    <div class="filters" style="align-items:end">
+      <div><label>Bulk status — set every ticked order to</label><select name="status">${bulkStatusOpts}</select></div>
+      <div><button type="submit" id="bulk-apply" disabled>Apply</button></div>
+      <div><span class="small muted" id="bulk-count">Tick orders below to update them together.</span></div>
+    </div>
+    <table><tr><th><input type="checkbox" id="bulk-all" title="Select all shown"></th><th>Order</th><th>Channel</th><th>Customer</th><th>Items</th><th>Placed</th><th>Status</th><th class="num">Total</th></tr>${rows || '<tr><td colspan="8">No orders match.</td></tr>'}</table>
+  </form>
+  <script>
+    var checks=[].slice.call(document.querySelectorAll('.order-check'));
+    var allBox=document.getElementById('bulk-all');
+    var applyBtn=document.getElementById('bulk-apply');
+    var countEl=document.getElementById('bulk-count');
+    function refreshBulk(){
+      var n=checks.filter(function(c){return c.checked;}).length;
+      applyBtn.disabled=n===0;
+      countEl.textContent=n===0?'Tick orders below to update them together.':(n+' order'+(n===1?'':'s')+' selected');
+      if(allBox) allBox.checked=checks.length>0&&n===checks.length;
+    }
+    checks.forEach(function(c){c.addEventListener('change',refreshBulk);});
+    if(allBox) allBox.addEventListener('change',function(){
+      checks.forEach(function(c){c.checked=allBox.checked;}); refreshBulk();
+    });
+    refreshBulk();
+  </script>`;
   return layout({ title: 'Orders', active: '/orders', shop, body });
 }
 
@@ -202,6 +231,11 @@ function orderDetailPage({ shop, order, estimates, weightOz }) {
   <h2>Items</h2>
   <table><tr><th>Qty</th><th>Item</th><th class="num">Each</th><th class="num">Line total</th></tr>${items}
   <tr><td colspan="3"><strong>Order total</strong></td><td class="num"><strong>${money(o.total_cents)}</strong></td></tr></table>
+  ${(o.lot_allocations && o.lot_allocations.length) ? `
+  <h2>Lots shipped in this order</h2>
+  <table><tr><th>Lot</th><th>Product</th><th class="num">Units</th></tr>
+  ${o.lot_allocations.map(a => `<tr><td>${a.lot_id ? `<a href="/lots/${a.lot_id}">${esc(a.lot_code)}</a>` : esc(a.lot_code)}</td><td>${esc(a.product_title)}</td><td class="num">${a.units}</td></tr>`).join('')}</table>
+  <p class="small muted">Drawn oldest-lot-first when the order shipped — the traceability trail back to the batch and its materials.</p>` : ''}
   <div class="panel">
     <h3 style="margin-top:0">Shipping estimate</h3>
     <form method="get" action="/orders/${o.id}" class="filters" style="margin:0">
@@ -349,7 +383,7 @@ function pricingPage({ shop, settings, products }) {
 function inventoryPage({ shop, materials, products, recipes, demand, low, planResult, planError }) {
   const matRows = materials.map(m => `
     <tr ${Number(m.stock_on_hand) <= Number(m.reorder_point) ? 'style="background:rgba(179,64,42,.08)"' : ''}>
-      <td>${esc(m.name)}${m.notes ? `<br><span class="small muted">${esc(m.notes)}</span>` : ''}</td>
+      <td>${esc(m.name)}${m.lot_number ? `<br><span class="small muted">Supplier lot ${esc(m.lot_number)}</span>` : ''}${m.notes ? `<br><span class="small muted">${esc(m.notes)}</span>` : ''}</td>
       <td class="num">${m.stock_on_hand} ${esc(m.unit)}</td>
       <td class="num">${m.reorder_point}</td>
       <td class="num">${m.cost_per_unit_cents != null ? money(m.cost_per_unit_cents) + ' / ' + esc(m.unit) : '—'}</td>
@@ -372,7 +406,9 @@ function inventoryPage({ shop, materials, products, recipes, demand, low, planRe
     <td><a href="/inventory?edit_recipe=${encodeURIComponent(p.title)}">Edit recipe</a>
     ${r ? `<form method="post" action="/inventory/production" style="margin-top:6px">
       <input type="hidden" name="product_title" value="${esc(p.title)}">
-      <input name="units" type="number" min="1" value="1" style="width:70px">
+      <input name="units" type="number" min="1" value="1" style="width:70px" title="Units to make">
+      <input name="cure_ready_at" type="date" title="Cure-ready date (optional) — the run is recorded as a lot">
+      <input name="production_notes" placeholder="Batch notes (optional)" style="width:150px">
       <button class="small green" type="submit">Run production</button></form>` : ''}</td></tr>`;
   }).join('');
   const demandHtml = demand.length
@@ -405,6 +441,7 @@ function inventoryPage({ shop, materials, products, recipes, demand, low, planRe
         <div><label>Stock on hand</label><input name="stock_on_hand" id="mat-stock" type="number" step="any" value="0"></div>
         <div><label>Reorder point</label><input name="reorder_point" id="mat-reorder" type="number" step="any" value="0"></div>
         <div><label>Cost per unit ($)</label><input name="cost" id="mat-cost" type="number" step="0.01" min="0"></div>
+        <div><label>Supplier lot number (optional)</label><input name="lot_number" id="mat-lot" placeholder="e.g. TAL-2026-01"></div>
         <div><label>Notes (supplier etc.)</label><input name="notes" id="mat-notes"></div>
       </div>
       <p><button type="submit">Save material</button></p>
@@ -443,6 +480,7 @@ function inventoryPage({ shop, materials, products, recipes, demand, low, planRe
       document.getElementById('mat-unit').value=m.unit;document.getElementById('mat-stock').value=m.stock_on_hand;
       document.getElementById('mat-reorder').value=m.reorder_point;
       document.getElementById('mat-cost').value=m.cost_per_unit_cents!=null?(m.cost_per_unit_cents/100):'';
+      document.getElementById('mat-lot').value=m.lot_number||'';
       document.getElementById('mat-notes').value=m.notes||'';
       document.getElementById('material-form').scrollIntoView();}}
     var er=params.get('edit_recipe');
@@ -459,6 +497,56 @@ function inventoryPage({ shop, materials, products, recipes, demand, low, planRe
 module.exports.productsPage = productsPage;
 module.exports.pricingPage = pricingPage;
 module.exports.inventoryPage = inventoryPage;
+
+// ---- Lots ----
+
+function lotStatusBadge(lot, today) {
+  const s = lotStatus(lot, today);
+  const cls = s === 'Ready' ? 'green' : s === 'Curing' ? 'gold' : 'red';
+  return `<span class="badge ${cls}">${s}</span>`;
+}
+
+function lotsPage({ shop, lots, today }) {
+  const rows = lots.map(l => `
+    <tr>
+      <td><a href="/lots/${l.id}">${esc(l.lot_code)}</a></td>
+      <td>${esc(l.product_title)}</td>
+      <td>${fmtDate(l.produced_at)}</td>
+      <td>${l.cure_ready_at ? fmtDate(l.cure_ready_at) : '—'}</td>
+      <td class="num">${l.units_produced}</td>
+      <td class="num">${l.units_remaining}</td>
+      <td>${lotStatusBadge(l, today)}</td>
+    </tr>`).join('');
+  const body = `
+  <h1>Lots</h1>
+  <p class="muted">Every production run becomes a lot with its own code — print the code on the batch with your lot printer, and Vendabago remembers what went into it and where it shipped. Lots are recorded when you run production in <a href="/inventory">Inventory / MRP</a>.</p>
+  <table><tr><th>Lot code</th><th>Product</th><th>Made</th><th>Cure ready</th><th class="num">Made</th><th class="num">Remaining</th><th>Status</th></tr>
+  ${rows || '<tr><td colspan="7">No lots yet — run a production batch and its lot will appear here.</td></tr>'}</table>`;
+  return layout({ title: 'Lots', active: '/lots', shop, body });
+}
+
+function lotDetailPage({ shop, lot, today }) {
+  const used = (lot.materials_used || []).map(mu => `
+    <tr><td>${esc(mu.name)}</td><td class="num">${mu.amount_used} ${esc(mu.unit || '')}</td>
+    <td>${mu.material_lot_number ? esc(mu.material_lot_number) : '<span class="muted">not recorded</span>'}</td></tr>`).join('');
+  const body = `
+  <h1>Lot ${esc(lot.lot_code)} ${lotStatusBadge(lot, today)}</h1>
+  <p class="muted"><a href="/lots">← All lots</a></p>
+  <div class="panel">
+    <p><strong>Product:</strong> ${esc(lot.product_title)}<br>
+    <strong>Made:</strong> ${fmtDate(lot.produced_at)}${lot.cure_ready_at ? `<br><strong>Cure ready:</strong> ${fmtDate(lot.cure_ready_at)}` : ''}<br>
+    <strong>Units:</strong> ${lot.units_produced} made · ${lot.units_remaining} remaining</p>
+    ${lot.notes ? `<p><strong>Batch notes:</strong> ${esc(lot.notes)}</p>` : ''}
+  </div>
+  <h2>What went into this lot</h2>
+  <table><tr><th>Material</th><th class="num">Amount used</th><th>Supplier lot number</th></tr>
+  ${used || '<tr><td colspan="3">No materials recorded for this lot.</td></tr>'}</table>
+  <p class="small muted">The traceability chain: this batch, the materials in it, and the supplier lot each material came from. Orders that shipped from this lot carry its code on their order page.</p>`;
+  return layout({ title: `Lot ${lot.lot_code}`, active: '/lots', shop, body });
+}
+
+module.exports.lotsPage = lotsPage;
+module.exports.lotDetailPage = lotDetailPage;
 
 // ---- Invoices ----
 
