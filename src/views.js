@@ -5,23 +5,37 @@ const {
   TIERS, fmtDate, todayISO,
 } = require('./util');
 const { lotStatus } = require('./logic');
+const { ICONS, iconSvg } = require('./icons');
 
+// Third element: paid-tier feature (hidden from Free shops, whose plan is
+// order management only).
 const NAV = [
   ['/', 'Dashboard'],
   ['/orders', 'Orders'],
   ['/products', 'Products & Pricing'],
   ['/pricing', 'Price Calculator'],
-  ['/inventory', 'Inventory / MRP'],
-  ['/lots', 'Lots'],
+  ['/inventory', 'Inventory / MRP', true],
+  ['/lots', 'Lots', true],
   ['/invoices', 'Invoices'],
   ['/purchase-orders', 'Purchase Orders'],
-  ['/soap', 'Soap Library'],
-  ['/reports', 'Reports'],
+  ['/soap', 'Soap Library', true],
+  ['/reports', 'Reports', true],
   ['/settings', 'Settings'],
 ];
 
+function iconPickerHtml(selected) {
+  return `<div class="icon-grid">${ICONS.map(i => `
+    <label class="icon-choice">
+      <input type="radio" name="icon" value="${i.key}" ${selected === i.key ? 'checked' : ''}>
+      <span class="icon-tile">${i.svg}<span class="icon-name">${esc(i.label)}</span></span>
+    </label>`).join('')}</div>`;
+}
+
 function layout({ title, active, shop, body }) {
-  const nav = NAV.map(([href, label]) =>
+  const free = Boolean(shop && shop.tier === 'free');
+  const items = NAV.filter(([, , paid]) => !free || !paid);
+  if (free) items.push(['/upgrade', 'Upgrade']);
+  const nav = items.map(([href, label]) =>
     `<a href="${href}" class="${active === href ? 'active' : ''}">${label}</a>`).join('');
   return `<!DOCTYPE html>
 <html lang="en">
@@ -42,9 +56,11 @@ function layout({ title, active, shop, body }) {
 <header class="topbar">
   <div class="topbar-inner">
     <a class="logo" href="/">Venda<span class="ago">bago</span></a>
+    <span class="shop-badge">${iconSvg(shop && shop.icon ? shop.icon : 'winnebago')}</span>
     <span class="shopname">${esc(shop ? shop.name : '')} — every order in one spot, packed up and rolling</span>
     <span class="spacer"></span>
     <button class="secondary small" type="button" onclick="toggleTheme()">Light / Dark</button>
+    <form method="post" action="/logout" style="display:inline;margin:0"><button class="secondary small" type="submit">Sign out</button></form>
   </div>
   <nav class="main">${nav}</nav>
 </header>
@@ -790,7 +806,9 @@ const PLANS = [
   { key: 'shopkeeper', name: 'Shopkeeper', price: 40, blurb: 'Everything in Seller, plus full MRP inventory, region & state reports, the New Year price planner, purchase orders, the soap recipe calculator and recipe library, and Tillie, your AI assistant.' },
 ];
 
-function settingsPage({ shop, designs, pricing, rateCards }) {
+const TIER_LABELS = { free: 'Free', starter: 'Starter', seller: 'Seller', shopkeeper: 'Shopkeeper' };
+
+function settingsPage({ shop, designs, pricing, rateCards, canChangeTier }) {
   const planCards = PLANS.map(p => `
     <div class="card" style="${shop.plan === p.key ? 'border-color:var(--avocado);border-width:2px' : ''}">
       <div class="display" style="font-size:1.2rem">${p.name}</div>
@@ -808,16 +826,51 @@ function settingsPage({ shop, designs, pricing, rateCards }) {
   const rateRows = rateCards.map(c => `
     <tr><td>${esc(c.carrier)}</td><td>${esc(c.service)}</td><td class="num">${c.max_weight_oz} oz</td><td class="num">${money(c.price_cents)}</td>
     <td><form class="inline" method="post" action="/settings/rate-cards/${c.id}/delete" onsubmit="return confirm('Delete this rate card?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`).join('');
+  const designsSection = shop.tier === 'free'
+    ? `<div class="panel"><h2 style="margin-top:0">Packing-slip designs</h2><p class="small">The slip designer is a paid-tier extra — Free shops print the standard slip from any order. See <a href="/upgrade">what the paid tiers add</a>.</p></div>`
+    : `
+  <h2>Packing-slip designs</h2>
+  <table><tr><th>Name</th><th>Accent</th><th>Thank-you line</th><th>Footer</th><th>Prices</th><th></th></tr>
+  ${designRows || '<tr><td colspan="6">No designs.</td></tr>'}</table>
+  <div class="panel"><h3 style="margin-top:0">Add / edit design</h3>
+    <form method="post" action="/settings/designs">
+      <input type="hidden" name="id" id="design-id">
+      <div class="grid">
+        <div><label>Name</label><input name="name" id="design-name" required></div>
+        <div><label>Accent colour</label><input name="accent_color" id="design-accent" type="color" value="#b45309"></div>
+        <div><label>Thank-you line</label><input name="thank_you" id="design-thanks"></div>
+        <div><label>Footer</label><input name="footer" id="design-footer"></div>
+      </div>
+      <label style="font-weight:400"><input type="checkbox" name="show_prices" value="yes" id="design-prices" style="width:auto" checked> Show prices on slips</label>
+      <label style="font-weight:400"><input type="checkbox" name="is_default" value="yes" id="design-default" style="width:auto"> Make this the default design</label>
+      <p><button type="submit">Save design</button></p>
+    </form>
+  </div>`;
   const body = `
   <h1>Settings</h1>
   <h2>Your plan</h2>
   <div class="cards">${planCards}</div>
   <p class="muted small">Plans are shown for the record — in your own copy, features are not locked by plan. Plan locking and Stripe billing arrive with the public launch.</p>
+  <div class="panel">
+    <h2 style="margin-top:0">Your tier: ${esc(TIER_LABELS[shop.tier] || 'Free')}</h2>
+    ${shop.tier === 'free'
+      ? '<p class="small">Free covers order management — up to 15 orders a month. Recipes, inventory / MRP, lots, reports and the packing-slip designer live on the paid tiers.</p>'
+      : '<p class="small">Paid tiers have every feature open. Billing arrives with Stripe — for now tiers are set by the owner.</p>'}
+    ${canChangeTier ? `<form method="post" action="/settings/tier">
+      <label>Set this shop's tier (owner only)</label>
+      <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+        <select name="tier" style="max-width:220px">${Object.entries(TIER_LABELS).map(([k, v]) => `<option value="${k}" ${shop.tier === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <button class="secondary" type="submit">Save tier</button>
+      </div>
+    </form>` : ''}
+  </div>
   <div class="grid">
     <div class="panel">
       <h2 style="margin-top:0">Shop</h2>
       <form method="post" action="/settings/shop">
         <label>Shop name</label><input name="name" value="${esc(shop.name)}">
+        <label>Shop icon</label>
+        ${iconPickerHtml(shop.icon || 'winnebago')}
         <label>From name (packing slips)</label><input name="from_name" value="${esc(shop.from_name || '')}">
         <label>From email</label><input name="from_email" value="${esc(shop.from_email || '')}">
         <label>From town / address line</label><input name="from_address" value="${esc(shop.from_address || '')}">
@@ -852,23 +905,7 @@ function settingsPage({ shop, designs, pricing, rateCards }) {
       <p><button type="submit">Save pricing</button></p>
     </form>
   </div>
-  <h2>Packing-slip designs</h2>
-  <table><tr><th>Name</th><th>Accent</th><th>Thank-you line</th><th>Footer</th><th>Prices</th><th></th></tr>
-  ${designRows || '<tr><td colspan="6">No designs.</td></tr>'}</table>
-  <div class="panel"><h3 style="margin-top:0">Add / edit design</h3>
-    <form method="post" action="/settings/designs">
-      <input type="hidden" name="id" id="design-id">
-      <div class="grid">
-        <div><label>Name</label><input name="name" id="design-name" required></div>
-        <div><label>Accent colour</label><input name="accent_color" id="design-accent" type="color" value="#b45309"></div>
-        <div><label>Thank-you line</label><input name="thank_you" id="design-thanks"></div>
-        <div><label>Footer</label><input name="footer" id="design-footer"></div>
-      </div>
-      <label style="font-weight:400"><input type="checkbox" name="show_prices" value="yes" id="design-prices" style="width:auto" checked> Show prices on slips</label>
-      <label style="font-weight:400"><input type="checkbox" name="is_default" value="yes" id="design-default" style="width:auto"> Make this the default design</label>
-      <p><button type="submit">Save design</button></p>
-    </form>
-  </div>
+  ${designsSection}
   <h2>Shipping rate cards</h2>
   <p class="muted">Your own carrier prices, used for the estimates on order pages. Estimates only — not live quotes.</p>
   <table><tr><th>Carrier</th><th>Service</th><th class="num">Up to</th><th class="num">Price</th><th></th></tr>
@@ -897,24 +934,63 @@ function settingsPage({ shop, designs, pricing, rateCards }) {
   return layout({ title: 'Settings', active: '/settings', shop, body });
 }
 
-function loginPage(error) {
+function authShell(title, inner) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · Vendabago</title>
+<title>${esc(title)} · Vendabago</title>
 <link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css"></head>
 <body>
 <div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
-<main style="max-width:420px">
+<main style="max-width:520px">
   <h1 style="text-align:center">Venda<span style="color:var(--orange)">bago</span></h1>
+  ${inner}
+</main></body></html>`;
+}
+
+function loginPage({ error } = {}) {
+  return authShell('Sign in', `
   <div class="panel">
-    ${error ? '<div class="alert">That password did not match. Try again.</div>' : ''}
+    ${error ? `<div class="alert">${esc(error)}</div>` : ''}
     <form method="post" action="/login">
-      <label>Shop password</label><input type="password" name="password" required autofocus>
+      <label>Email</label><input type="email" name="email" autocomplete="username" autofocus>
+      <label>Password</label><input type="password" name="password" required autocomplete="current-password">
       <p><button type="submit" style="width:100%">Sign in</button></p>
     </form>
-  </div>
-</main></body></html>`;
+    <p class="small muted">Signing in with the original shop password? Leave the email blank and enter just the password.</p>
+    <p class="small">New to Vendabago? <a href="/signup">Create your shop</a> — free to start.</p>
+  </div>`);
+}
+
+function signupPage({ error, values } = {}) {
+  const v = values || {};
+  return authShell('Create your shop', `
+  <div class="panel">
+    <h2 style="margin-top:0">Create your shop</h2>
+    <p class="small muted">Free to start: order management for up to 15 orders a month. Paid tiers add recipes, inventory, lots and reports when you're ready.</p>
+    ${error ? `<div class="alert">${esc(error)}</div>` : ''}
+    <form method="post" action="/signup">
+      <label>Shop name</label><input name="shop_name" required value="${esc(v.shop_name || '')}" placeholder="e.g. Sunny Suds Soap Co.">
+      <label>Pick your shop icon</label>
+      ${iconPickerHtml(v.icon || 'winnebago')}
+      <label>Your email</label><input type="email" name="email" required value="${esc(v.email || '')}" autocomplete="email">
+      <label>Password (8+ characters)</label><input type="password" name="password" required minlength="8" autocomplete="new-password">
+      <p><button type="submit" style="width:100%">Create my shop</button></p>
+    </form>
+    <p class="small">Already have a shop? <a href="/login">Sign in</a>.</p>
+  </div>`);
+}
+
+function upgradePage({ shop, feature, message }) {
+  const body = `
+  <h1>That's a paid-tier stop</h1>
+  <div class="panel">
+    ${feature ? `<p><strong>${esc(feature)}</strong> isn't part of the Free plan.</p>` : ''}
+    <p>${esc(message || 'The Free plan covers order management — up to 15 orders a month, all in one spot. Paid tiers open up recipes, inventory / MRP, lot tracking, reports, and the packing-slip designer.')}</p>
+    <p class="small muted">Upgrades open as soon as billing lands — until then, everything you already have stays right where it is.</p>
+    <p><a class="btn" href="/orders">Back to my orders</a></p>
+  </div>`;
+  return layout({ title: 'Upgrade', active: '/upgrade', shop, body });
 }
 
 module.exports.invoicesPage = invoicesPage;
@@ -927,4 +1003,7 @@ module.exports.soapPage = soapPage;
 module.exports.reportsPage = reportsPage;
 module.exports.settingsPage = settingsPage;
 module.exports.loginPage = loginPage;
+module.exports.signupPage = signupPage;
+module.exports.upgradePage = upgradePage;
+module.exports.iconPickerHtml = iconPickerHtml;
 module.exports.PLANS = PLANS;

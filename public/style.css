@@ -153,3 +153,19 @@ form.inline { display: inline; }
   .print-sheet { box-shadow: none; }
 }
 footer.pagefoot { max-width: 1080px; margin: 0 auto; padding: 0 16px 30px; color: var(--muted); font-size: .85rem; }
+
+/* Shop icon in the header + the signup/settings icon picker */
+.shop-badge { display: inline-flex; align-items: center; color: var(--orange-dark); }
+.shop-badge svg { width: 34px; height: 34px; }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; margin: 6px 0 4px; }
+.icon-choice { position: relative; display: block; margin: 0; font-weight: 600; }
+.icon-choice input { position: absolute; opacity: 0; width: auto; }
+.icon-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px 4px 8px; border: 2px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--brown); cursor: pointer; text-align: center;
+}
+.icon-tile svg { width: 30px; height: 30px; }
+.icon-name { font-size: .72rem; line-height: 1.15; color: var(--muted); }
+.icon-choice input:checked + .icon-tile { border-color: var(--orange); background: var(--surface-2); color: var(--orange-dark); }
+.icon-choice input:focus-visible + .icon-tile { outline: 2px solid var(--avocado); outline-offset: 2px; }

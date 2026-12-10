@@ -1,10 +1,11 @@
-// Vendabago — standalone single-shop build.
+// Vendabago — multi-seller build.
 //
-// Auth: one shop password from the APP_PASSWORD env var (see README —
-// multi-user accounts and Stripe billing are the launch phase, not this
-// build). When APP_PASSWORD is unset, the app runs open for local dev.
+// Auth: sellers sign up and sign in with their own email + password, and
+// each shop only ever sees its own data (see tenancy.js). The original
+// APP_PASSWORD still signs into Heather's legacy shop, so she is never
+// locked out. When APP_PASSWORD is unset, the app runs open for local dev
+// on the legacy shop. Stripe billing is the next phase, not this build.
 
-const crypto = require('crypto');
 const path = require('path');
 const express = require('express');
 const { getStore } = require('./store');
@@ -12,13 +13,10 @@ const util = require('./util');
 const logic = require('./logic');
 const tillie = require('./tillie');
 const views = require('./views');
+const tenancy = require('./tenancy');
+const icons = require('./icons');
 
 const { money, centsOf, tierPrices, soapCalc, PLATFORMS } = util;
-
-function sessionToken() {
-  const secret = process.env.SESSION_SECRET || process.env.APP_PASSWORD || 'vendabago-dev';
-  return crypto.createHmac('sha256', secret).update('vendabago-session').digest('hex');
-}
 
 function parseCookies(req) {
   const out = {};
@@ -82,42 +80,157 @@ async function applyOrderStatus(store, order, newStatus) {
 
 function createApp() {
   const app = express();
-  const store = getStore();
+  const baseStore = getStore();
+  const tenancyReady = tenancy.migrateTenancy(baseStore);
 
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(express.json({ limit: '1mb' }));
   app.use(express.static(path.join(__dirname, '..', 'public')));
-
-  // --- password gate ---
-  const passwordSet = Boolean(process.env.APP_PASSWORD);
-  app.use((req, res, next) => {
-    if (!passwordSet) return next();
-    if (req.path === '/login' || req.path === '/style.css') return next();
-    if (parseCookies(req).vb_session === sessionToken()) return next();
-    if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Sign in required' });
-    return res.redirect('/login');
-  });
-  app.get('/login', (req, res) => res.send(views.loginPage(false)));
-  app.post('/login', (req, res) => {
-    if (req.body.password === process.env.APP_PASSWORD) {
-      res.setHeader('Set-Cookie', `vb_session=${sessionToken()}; Path=/; HttpOnly; Max-Age=${30 * 24 * 3600}; SameSite=Lax`);
-      return res.redirect('/');
-    }
-    return res.send(views.loginPage(true));
-  });
-  app.post('/logout', (req, res) => {
-    res.setHeader('Set-Cookie', 'vb_session=; Path=/; Max-Age=0');
-    res.redirect('/login');
-  });
 
   const wrap = fn => (req, res) => fn(req, res).catch(err => {
     console.error(err);
     res.status(500).send('<h1>Something went wrong</h1><p>' + util.esc(err.message) + '</p>');
   });
 
+  function setSessionCookie(res, payload) {
+    res.setHeader('Set-Cookie', `vb_session=${tenancy.signSession(payload)}; Path=/; HttpOnly; Max-Age=${30 * 24 * 3600}; SameSite=Lax`);
+  }
+
+  // --- accounts gate ---
+  // Every signed-in request resolves to one shop; handlers use req.store, a
+  // facade that only ever exposes that shop's data. Sellers sign in with
+  // their own email + password. The original APP_PASSWORD (no email) still
+  // signs into Heather's legacy shop, and a pre-accounts cookie still works,
+  // so she is never locked out.
+  app.use(async (req, res, next) => {
+    try {
+      await tenancyReady;
+    } catch (err) {
+      return next(err);
+    }
+    if (req.path === '/login' || req.path === '/signup' || req.path === '/style.css') return next();
+    const cookies = parseCookies(req);
+    let shopId = null;
+    let legacySession = false;
+    const payload = tenancy.verifySession(cookies.vb_session);
+    if (payload) {
+      shopId = payload.sid;
+      legacySession = Boolean(payload.legacy);
+    } else if (cookies.vb_session && cookies.vb_session === tenancy.legacyCookieToken()) {
+      const legacy = await tenancy.findLegacyShop(baseStore);
+      shopId = legacy ? legacy.id : null;
+      legacySession = Boolean(shopId);
+    }
+    if (!shopId && !process.env.APP_PASSWORD) {
+      // Local dev with no password configured: run open on the legacy shop.
+      const legacy = await tenancy.findLegacyShop(baseStore);
+      shopId = legacy ? legacy.id : null;
+      legacySession = Boolean(shopId);
+    }
+    if (!shopId) {
+      if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Sign in required' });
+      return res.redirect('/login');
+    }
+    const shopRecord = await baseStore.get('shops', shopId);
+    if (!shopRecord) {
+      if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Sign in required' });
+      return res.redirect('/login');
+    }
+    req.shopId = shopId;
+    req.shopTier = shopRecord.tier || 'free';
+    req.legacySession = legacySession;
+    req.store = tenancy.scopedStore(baseStore, shopId);
+    return next();
+  });
+
+  // Paid-tier features. Free shops are order management only: no recipes,
+  // no inventory/MRP or materials, no lots, no reports, no slip designer.
+  const PAID_FEATURES = [
+    [/^\/inventory(\/|$)/, 'Inventory / MRP'],
+    [/^\/lots(\/|$)/, 'Lots'],
+    [/^\/soap(\/|$)/, 'Recipes'],
+    [/^\/recipes(\/|$)/, 'Recipes'],
+    [/^\/reports(\/|$)/, 'Reports'],
+    [/^\/settings\/designs(\/|$)/, 'Packing-slip designer'],
+  ];
+  app.use(async (req, res, next) => {
+    if (!req.shopId || req.shopTier !== 'free') return next();
+    const hit = PAID_FEATURES.find(([re]) => re.test(req.path));
+    if (!hit) return next();
+    if (req.path.startsWith('/api/')) return res.status(403).json({ error: 'That feature is not on the Free plan' });
+    try {
+      const shop = await req.store.getMeta('shop');
+      return res.send(views.upgradePage({ shop, feature: hit[1] }));
+    } catch (err) {
+      return next(err);
+    }
+  });
+  app.get('/recipes', (req, res) => res.redirect('/soap'));
+  app.get('/upgrade', wrap(async (req, res) => {
+    const d = await allData(req.store);
+    res.send(views.upgradePage({ shop: d.shop, feature: String(req.query.feature || '') }));
+  }));
+
+  app.get('/login', (req, res) => res.send(views.loginPage({})));
+  app.post('/login', wrap(async (req, res) => {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    if (email) {
+      const users = await baseStore.list('users');
+      const user = users.find(u => u.email === email);
+      if (user && tenancy.verifyPassword(password, user.password_hash)) {
+        setSessionCookie(res, { uid: user.id, sid: user.shop_id });
+        return res.redirect('/');
+      }
+      return res.send(views.loginPage({ error: 'That email and password did not match. Try again.' }));
+    }
+    // Legacy owner sign-in: the original shop password, no email.
+    if (process.env.APP_PASSWORD && password === process.env.APP_PASSWORD) {
+      const legacy = await tenancy.findLegacyShop(baseStore);
+      if (legacy) {
+        setSessionCookie(res, { legacy: true, sid: legacy.id });
+        return res.redirect('/');
+      }
+    }
+    return res.send(views.loginPage({ error: 'That sign-in did not match. Try again.' }));
+  }));
+
+  app.get('/signup', (req, res) => res.send(views.signupPage({})));
+  app.post('/signup', wrap(async (req, res) => {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const shopName = String(req.body.shop_name || '').trim();
+    const icon = icons.ICON_KEYS.includes(req.body.icon) ? req.body.icon : icons.ICON_KEYS[0];
+    const values = { email, shop_name: shopName, icon };
+    const fail = error => res.send(views.signupPage({ error, values }));
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Please enter a valid email address.');
+    if (password.length < 8) return fail('Please choose a password of at least 8 characters.');
+    if (!shopName) return fail('Please give your shop a name.');
+    const users = await baseStore.list('users');
+    if (users.some(u => u.email === email)) return fail('That email already has an account — sign in instead.');
+    const shops = await baseStore.list('shops');
+    const shop = await baseStore.insert('shops', {
+      name: shopName, slug: tenancy.uniqueSlug(shops, shopName), icon,
+      owner_email: email, tier: 'free', legacy: false,
+      created_at: new Date().toISOString(),
+    });
+    const user = await baseStore.insert('users', {
+      email, password_hash: tenancy.hashPassword(password), shop_id: shop.id,
+      created_at: new Date().toISOString(),
+    });
+    await tenancy.initShopDefaults(baseStore, shop, email);
+    setSessionCookie(res, { uid: user.id, sid: shop.id });
+    return res.redirect('/');
+  }));
+
+  app.post('/logout', (req, res) => {
+    res.setHeader('Set-Cookie', 'vb_session=; Path=/; Max-Age=0');
+    res.redirect('/login');
+  });
+
   // --- dashboard ---
   app.get('/', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const orders = [...d.orders].sort((a, b) => String(b.placed_at).localeCompare(String(a.placed_at)));
     const toPack = orders.filter(o => o.status === 'new' || o.status === 'packing').length;
     const revenue = orders.filter(o => o.status !== 'cancelled').reduce((s, o) => s + (o.total_cents || 0), 0);
@@ -129,7 +242,7 @@ function createApp() {
 
   // --- orders ---
   app.get('/orders', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const filters = { platform: req.query.platform || '', status: req.query.status || '', q: req.query.q || '' };
     let orders = [...d.orders].sort((a, b) => String(b.placed_at).localeCompare(String(a.placed_at)));
     if (filters.platform) orders = orders.filter(o => o.platform === filters.platform);
@@ -153,9 +266,9 @@ function createApp() {
     const ids = [].concat(req.body.order_ids || []).map(Number).filter(n => n > 0);
     let updated = 0;
     for (const id of ids) {
-      const order = await store.get('orders', id);
+      const order = await req.store.get('orders', id);
       if (!order) continue;
-      await applyOrderStatus(store, order, status);
+      await applyOrderStatus(req.store, order, status);
       updated += 1;
     }
     const label = status.charAt(0).toUpperCase() + status.slice(1);
@@ -166,11 +279,25 @@ function createApp() {
   }));
 
   app.get('/orders/new', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     res.send(views.orderFormPage({ shop: d.shop, order: null }));
   }));
 
   app.post('/orders', wrap(async (req, res) => {
+    // Free plan: 15 orders per calendar month. Existing orders stay
+    // viewable and editable — only creating/importing more is blocked.
+    if (req.shopTier === 'free') {
+      const mine = await req.store.list('orders');
+      const month = new Date().toISOString().slice(0, 7);
+      const thisMonth = mine.filter(o => String(o.placed_at || '').slice(0, 7) === month).length;
+      if (thisMonth >= 15) {
+        const d = await allData(req.store);
+        return res.send(views.upgradePage({
+          shop: d.shop, feature: 'More orders',
+          message: 'Your Free plan includes 15 orders a month, and this month is full. Upgrade to add more — every order you already have stays right here.',
+        }));
+      }
+    }
     const b = req.body;
     const items = parseLines(b.items_text, 'order');
     const computed = items.reduce((s, i) => s + i.price_cents * i.quantity, 0);
@@ -186,13 +313,13 @@ function createApp() {
       currency: 'USD', placed_at: new Date().toISOString(),
       carrier: null, tracking_number: null, notes: '',
     };
-    const saved = await store.insert('orders', order);
+    const saved = await req.store.insert('orders', order);
     res.redirect('/orders/' + saved.id);
   }));
 
   app.get('/orders/:id', wrap(async (req, res) => {
-    const d = await allData(store);
-    const order = await store.get('orders', req.params.id);
+    const d = await allData(req.store);
+    const order = await req.store.get('orders', req.params.id);
     if (!order) return res.status(404).send('Order not found');
     let estimates = null;
     const weightOz = req.query.weight_oz || '';
@@ -201,26 +328,26 @@ function createApp() {
   }));
 
   app.post('/orders/:id/update', wrap(async (req, res) => {
-    const order = await store.get('orders', req.params.id);
+    const order = await req.store.get('orders', req.params.id);
     if (!order) return res.status(404).send('Order not found');
     order.carrier = req.body.carrier || null;
     order.tracking_number = req.body.tracking_number || null;
     order.notes = req.body.notes || '';
     order.seen = true;
-    await applyOrderStatus(store, order, req.body.status || order.status);
+    await applyOrderStatus(req.store, order, req.body.status || order.status);
     res.redirect('/orders/' + order.id);
   }));
 
   app.get('/orders/:id/slip', wrap(async (req, res) => {
-    const d = await allData(store);
-    const order = await store.get('orders', req.params.id);
+    const d = await allData(req.store);
+    const order = await req.store.get('orders', req.params.id);
     if (!order) return res.status(404).send('Order not found');
     const design = d.designs.find(x => x.is_default) || d.designs[0] || null;
     res.send(views.slipPage({ shop: d.shop, order, design }));
   }));
 
   app.post('/orders/:id/invoice', wrap(async (req, res) => {
-    const order = await store.get('orders', req.params.id);
+    const order = await req.store.get('orders', req.params.id);
     if (!order) return res.status(404).send('Order not found');
     const invoice = {
       customer_name: order.customer_name || order.ship_name || '',
@@ -229,13 +356,13 @@ function createApp() {
       status: 'draft', created_at: new Date().toISOString(),
       items: (order.items || []).map(i => ({ quantity: i.quantity, title: i.title, price_cents: i.price_cents })),
     };
-    const saved = await store.insert('invoices', invoice);
+    const saved = await req.store.insert('invoices', invoice);
     res.redirect('/invoices/' + saved.id + '/print');
   }));
 
   // --- products ---
   app.get('/products', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const inOrders = new Set();
     for (const o of d.orders) for (const i of o.items || []) inOrders.add(i.title);
     const known = new Set(d.products.map(p => p.title));
@@ -245,7 +372,7 @@ function createApp() {
   }));
 
   app.post('/products', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const b = req.body;
     const retail = centsOf(b.retail || '0');
     const auto = tierPrices(retail, d.pricing);
@@ -262,35 +389,35 @@ function createApp() {
       stock_on_hand: Number(b.stock_on_hand || 0),
     };
     if (b.id) {
-      const existing = await store.get('products', b.id);
-      if (existing) await store.update('products', existing.id, { ...existing, ...doc });
+      const existing = await req.store.get('products', b.id);
+      if (existing) await req.store.update('products', existing.id, { ...existing, ...doc });
     } else {
       const existing = d.products.find(p => p.title === doc.title);
-      if (existing) await store.update('products', existing.id, { ...existing, ...doc });
-      else await store.insert('products', doc);
+      if (existing) await req.store.update('products', existing.id, { ...existing, ...doc });
+      else await req.store.insert('products', doc);
     }
     res.redirect('/products');
   }));
 
   app.post('/products/:id/delete', wrap(async (req, res) => {
-    await store.remove('products', req.params.id);
+    await req.store.remove('products', req.params.id);
     res.redirect('/products');
   }));
 
   // --- pricing calculator + New Year ---
   app.get('/pricing', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     res.send(views.pricingPage({ shop: d.shop, settings: d.pricing, products: d.products }));
   }));
 
   app.post('/pricing/apply-new-year', wrap(async (req, res) => {
     if (req.body.confirm !== 'yes') return res.redirect('/pricing');
-    const d = await allData(store);
+    const d = await allData(req.store);
     const pct = Number(d.pricing.new_year_increase_pct || 30);
     for (const p of d.products) {
       const retail = Math.round(Number(p.retail_cents || 0) * (1 + pct / 100));
       const auto = tierPrices(retail, d.pricing);
-      await store.update('products', p.id, {
+      await req.store.update('products', p.id, {
         ...p, retail_cents: retail,
         friends_cents: auto.friends, wholesale_cents: auto.wholesale,
         tier1_cents: auto.tier1, tier2_cents: auto.tier2, tier3_cents: auto.tier3,
@@ -302,7 +429,7 @@ function createApp() {
 
   // --- inventory / MRP ---
   async function inventoryRender(req, res, extra = {}) {
-    const d = await allData(store);
+    const d = await allData(req.store);
     res.send(views.inventoryPage({
       shop: d.shop, materials: d.materials, products: d.products, recipes: d.recipes,
       demand: logic.openDemand(d.orders), low: logic.lowStock(d.materials),
@@ -321,34 +448,34 @@ function createApp() {
       notes: b.notes || '',
     };
     if (b.id) {
-      const existing = await store.get('materials', b.id);
-      if (existing) await store.update('materials', existing.id, { ...existing, ...doc });
-    } else await store.insert('materials', doc);
+      const existing = await req.store.get('materials', b.id);
+      if (existing) await req.store.update('materials', existing.id, { ...existing, ...doc });
+    } else await req.store.insert('materials', doc);
     res.redirect('/inventory');
   }));
 
   app.post('/inventory/materials/:id/adjust', wrap(async (req, res) => {
-    const m = await store.get('materials', req.params.id);
+    const m = await req.store.get('materials', req.params.id);
     if (m) {
       m.stock_on_hand = Number(m.stock_on_hand || 0) + Number(req.body.delta || 0);
-      await store.update('materials', m.id, m);
+      await req.store.update('materials', m.id, m);
     }
     res.redirect('/inventory');
   }));
 
   app.post('/inventory/materials/:id/delete', wrap(async (req, res) => {
     const id = Number(req.params.id);
-    await store.remove('materials', id);
-    const recipes = await store.list('recipes');
+    await req.store.remove('materials', id);
+    const recipes = await req.store.list('recipes');
     for (const r of recipes) {
       const lines = (r.lines || []).filter(l => l.material_id !== id);
-      if (lines.length !== (r.lines || []).length) await store.update('recipes', r.id, { ...r, lines });
+      if (lines.length !== (r.lines || []).length) await req.store.update('recipes', r.id, { ...r, lines });
     }
     res.redirect('/inventory');
   }));
 
   app.post('/inventory/recipes', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const byName = new Map(d.materials.map(m => [m.name.toLowerCase(), m]));
     const lines = [];
     for (const raw of String(req.body.lines_text || '').split('\n')) {
@@ -360,13 +487,13 @@ function createApp() {
     }
     const title = (req.body.product_title || '').trim();
     const existing = d.recipes.find(r => r.product_title === title);
-    if (existing) await store.update('recipes', existing.id, { ...existing, lines });
-    else await store.insert('recipes', { product_title: title, lines });
+    if (existing) await req.store.update('recipes', existing.id, { ...existing, lines });
+    else await req.store.insert('recipes', { product_title: title, lines });
     res.redirect('/inventory');
   }));
 
   app.post('/inventory/plan', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const lines = String(req.body.plan_text || '').split('\n').map(s => s.trim()).filter(Boolean).map(line => {
       const parts = line.split('|').map(s => s.trim());
       return { product_title: parts[0] || '', qty: Number(parts[1]) || 0 };
@@ -376,17 +503,17 @@ function createApp() {
   }));
 
   app.post('/inventory/production', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const title = req.body.product_title;
     const units = Number(req.body.units || 0);
     const plan = logic.planProduction(d, title, units);
     if (plan.error) return inventoryRender(req, res, { planError: plan.error });
     for (const ded of plan.deductions) {
-      await store.update('materials', ded.material.id, { ...ded.material, stock_on_hand: ded.new_stock });
+      await req.store.update('materials', ded.material.id, { ...ded.material, stock_on_hand: ded.new_stock });
     }
     const product = d.products.find(p => p.title === title);
     if (product) {
-      await store.update('products', product.id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) + units });
+      await req.store.update('products', product.id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) + units });
     }
     // Record the batch as a lot: what went in (with each material's supplier
     // lot number snapshotted now), how many came out, and when it's ready.
@@ -394,7 +521,7 @@ function createApp() {
     let lotNote = '';
     try {
       const producedAt = util.todayISO();
-      const lot = await store.insert('lots', {
+      const lot = await req.store.insert('lots', {
         lot_code: logic.nextLotCode(d.lots, title, producedAt),
         product_title: title,
         units_produced: units,
@@ -422,22 +549,22 @@ function createApp() {
 
   // --- lots ---
   app.get('/lots', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const lots = [...d.lots].sort((a, b) =>
       String(b.produced_at || '').localeCompare(String(a.produced_at || '')) || (b.id - a.id));
     res.send(views.lotsPage({ shop: d.shop, lots, today: util.todayISO() }));
   }));
 
   app.get('/lots/:id', wrap(async (req, res) => {
-    const lot = await store.get('lots', req.params.id);
+    const lot = await req.store.get('lots', req.params.id);
     if (!lot) return res.status(404).send('Lot not found');
-    const d = await allData(store);
+    const d = await allData(req.store);
     res.send(views.lotDetailPage({ shop: d.shop, lot, today: util.todayISO() }));
   }));
 
   // --- invoices ---
   app.get('/invoices', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     if (req.query.edit) {
       const invoice = req.query.edit === 'new' ? null : d.invoices.find(i => i.id === Number(req.query.edit));
       return res.send(views.invoiceFormPage({ shop: d.shop, invoice }));
@@ -454,38 +581,38 @@ function createApp() {
       items: parseLines(b.items_text, 'invoice').map(i => ({ quantity: i.quantity, title: i.title, price_cents: i.price_cents })),
     };
     if (b.id) {
-      const existing = await store.get('invoices', b.id);
-      if (existing) await store.update('invoices', existing.id, { ...existing, ...doc });
+      const existing = await req.store.get('invoices', b.id);
+      if (existing) await req.store.update('invoices', existing.id, { ...existing, ...doc });
       return res.redirect('/invoices');
     }
-    const saved = await store.insert('invoices', { ...doc, status: 'draft', created_at: new Date().toISOString() });
+    const saved = await req.store.insert('invoices', { ...doc, status: 'draft', created_at: new Date().toISOString() });
     res.redirect('/invoices/' + saved.id + '/print');
   }));
 
   app.get('/invoices/:id/print', wrap(async (req, res) => {
-    const d = await allData(store);
-    const invoice = await store.get('invoices', req.params.id);
+    const d = await allData(req.store);
+    const invoice = await req.store.get('invoices', req.params.id);
     if (!invoice) return res.status(404).send('Invoice not found');
     res.send(views.invoicePrintPage({ shop: d.shop, invoice }));
   }));
 
   app.post('/invoices/:id/status', wrap(async (req, res) => {
-    const invoice = await store.get('invoices', req.params.id);
+    const invoice = await req.store.get('invoices', req.params.id);
     if (invoice && ['draft', 'sent', 'paid', 'cancelled'].includes(req.body.status)) {
       invoice.status = req.body.status;
-      await store.update('invoices', invoice.id, invoice);
+      await req.store.update('invoices', invoice.id, invoice);
     }
     res.redirect('/invoices/' + req.params.id + '/print');
   }));
 
   app.post('/invoices/:id/delete', wrap(async (req, res) => {
-    await store.remove('invoices', req.params.id);
+    await req.store.remove('invoices', req.params.id);
     res.redirect('/invoices');
   }));
 
   // --- purchase orders ---
   app.get('/purchase-orders', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const pos = [...d.purchaseOrders].sort((a, b) => b.id - a.id);
     const edit = req.query.edit ? d.purchaseOrders.find(p => p.id === Number(req.query.edit)) : null;
     res.send(views.purchaseOrdersPage({ shop: d.shop, purchaseOrders: pos, edit }));
@@ -523,13 +650,13 @@ function createApp() {
   }
 
   app.post('/purchase-orders', wrap(async (req, res) => {
-    const d = await allData(store);
-    await savePO(store, d, req.body, null);
+    const d = await allData(req.store);
+    await savePO(req.store, d, req.body, null);
     res.redirect('/purchase-orders');
   }));
 
   app.post('/purchase-orders/from-shortages', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const ids = [].concat(req.body.material_id || []);
     const items = ids.map(id => {
       const m = d.materials.find(x => x.id === Number(id));
@@ -539,18 +666,18 @@ function createApp() {
         cost_cents: m.cost_per_unit_cents || 0, material_id: m.id,
       };
     }).filter(Boolean);
-    await savePO(store, d, { supplier: req.body.supplier || '', status: 'draft', notes: 'Created from the MRP order-up list' }, items);
+    await savePO(req.store, d, { supplier: req.body.supplier || '', status: 'draft', notes: 'Created from the MRP order-up list' }, items);
     res.redirect('/purchase-orders');
   }));
 
   app.post('/purchase-orders/:id/delete', wrap(async (req, res) => {
-    await store.remove('purchase_orders', req.params.id);
+    await req.store.remove('purchase_orders', req.params.id);
     res.redirect('/purchase-orders');
   }));
 
   // --- soap library ---
   app.get('/soap', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const edit = req.query.edit ? d.soapRecipes.find(r => r.id === Number(req.query.edit)) : null;
     res.send(views.soapPage({ shop: d.shop, recipes: d.soapRecipes, edit }));
   }));
@@ -567,20 +694,20 @@ function createApp() {
       fragrance: b.fragrance || '', notes: b.notes || '',
     };
     if (b.id) {
-      const existing = await store.get('soap_recipes', b.id);
-      if (existing) await store.update('soap_recipes', existing.id, { ...existing, ...doc });
-    } else await store.insert('soap_recipes', doc);
+      const existing = await req.store.get('soap_recipes', b.id);
+      if (existing) await req.store.update('soap_recipes', existing.id, { ...existing, ...doc });
+    } else await req.store.insert('soap_recipes', doc);
     res.redirect('/soap');
   }));
 
   app.post('/soap/:id/delete', wrap(async (req, res) => {
-    await store.remove('soap_recipes', req.params.id);
+    await req.store.remove('soap_recipes', req.params.id);
     res.redirect('/soap');
   }));
 
   // --- reports + platform costs ---
   app.get('/reports', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const filters = {
       from: req.query.from || '', to: req.query.to || '',
       platform: req.query.platform || '', state: req.query.state || '', product: req.query.product || '',
@@ -592,7 +719,7 @@ function createApp() {
 
   app.post('/reports/costs', wrap(async (req, res) => {
     const b = req.body;
-    await store.insert('platform_costs', {
+    await req.store.insert('platform_costs', {
       month: b.month || '', platform: b.platform || 'other',
       label: b.label || '', amount_cents: centsOf(b.amount || '0'),
     });
@@ -600,36 +727,52 @@ function createApp() {
   }));
 
   app.post('/reports/costs/:id/delete', wrap(async (req, res) => {
-    await store.remove('platform_costs', req.params.id);
+    await req.store.remove('platform_costs', req.params.id);
     res.redirect('/reports');
   }));
 
   // --- settings ---
   app.get('/settings', wrap(async (req, res) => {
-    const d = await allData(store);
-    res.send(views.settingsPage({ shop: d.shop, designs: d.designs, pricing: d.pricing, rateCards: d.rateCards }));
+    const d = await allData(req.store);
+    res.send(views.settingsPage({
+      shop: d.shop, designs: d.designs, pricing: d.pricing, rateCards: d.rateCards,
+      canChangeTier: req.legacySession,
+    }));
   }));
 
   app.post('/settings/shop', wrap(async (req, res) => {
-    const shop = await store.getMeta('shop');
-    await store.setMeta('shop', {
-      ...shop, name: req.body.name || shop.name, from_name: req.body.from_name || '',
+    const shop = await req.store.getMeta('shop');
+    await req.store.setMeta('shop', {
+      ...shop, name: req.body.name || shop.name,
+      icon: icons.ICON_KEYS.includes(req.body.icon) ? req.body.icon : shop.icon,
+      from_name: req.body.from_name || '',
       from_email: req.body.from_email || '', from_address: req.body.from_address || '',
       from_zip: req.body.from_zip || '',
     });
     res.redirect('/settings');
   }));
 
+  // Tier changes are owner-only for now (legacy sign-in). No self-serve
+  // upgrade flow until Stripe billing lands.
+  app.post('/settings/tier', wrap(async (req, res) => {
+    if (!req.legacySession) return res.status(403).send('Tier changes are owner-only for now.');
+    const tier = String(req.body.tier || '');
+    if (!['free', 'starter', 'seller', 'shopkeeper'].includes(tier)) return res.redirect('/settings');
+    const shopRecord = await baseStore.get('shops', req.shopId);
+    if (shopRecord) await baseStore.update('shops', req.shopId, { ...shopRecord, tier });
+    res.redirect('/settings');
+  }));
+
   app.post('/settings/assistant', wrap(async (req, res) => {
-    const shop = await store.getMeta('shop');
-    await store.setMeta('shop', { ...shop, assistant_name: (req.body.assistant_name || 'Tillie').trim() || 'Tillie' });
+    const shop = await req.store.getMeta('shop');
+    await req.store.setMeta('shop', { ...shop, assistant_name: (req.body.assistant_name || 'Tillie').trim() || 'Tillie' });
     res.redirect('/settings');
   }));
 
   app.post('/settings/plan', wrap(async (req, res) => {
-    const shop = await store.getMeta('shop');
+    const shop = await req.store.getMeta('shop');
     if (['starter', 'seller', 'shopkeeper'].includes(req.body.plan)) {
-      await store.setMeta('shop', { ...shop, plan: req.body.plan });
+      await req.store.setMeta('shop', { ...shop, plan: req.body.plan });
     }
     res.redirect('/settings');
   }));
@@ -646,12 +789,12 @@ function createApp() {
       current_bar_oz: b.current_bar_oz === '' ? null : Number(b.current_bar_oz),
       new_bar_oz: b.new_bar_oz === '' ? null : Number(b.new_bar_oz),
     };
-    await store.setMeta('pricing', pricing);
+    await req.store.setMeta('pricing', pricing);
     if (b.recalc === 'yes') {
-      const products = await store.list('products');
+      const products = await req.store.list('products');
       for (const p of products) {
         const auto = tierPrices(Number(p.retail_cents || 0), pricing);
-        await store.update('products', p.id, {
+        await req.store.update('products', p.id, {
           ...p, friends_cents: auto.friends, wholesale_cents: auto.wholesale,
           tier1_cents: auto.tier1, tier2_cents: auto.tier2, tier3_cents: auto.tier3,
         });
@@ -662,7 +805,7 @@ function createApp() {
 
   app.post('/settings/designs', wrap(async (req, res) => {
     const b = req.body;
-    const designs = await store.list('designs');
+    const designs = await req.store.list('designs');
     const doc = {
       name: (b.name || '').trim() || 'Design', accent_color: b.accent_color || '#b45309',
       thank_you: b.thank_you || '', footer: b.footer || '',
@@ -671,24 +814,24 @@ function createApp() {
     };
     if (doc.is_default) {
       for (const d of designs) {
-        if (d.is_default && String(d.id) !== String(b.id)) await store.update('designs', d.id, { ...d, is_default: false });
+        if (d.is_default && String(d.id) !== String(b.id)) await req.store.update('designs', d.id, { ...d, is_default: false });
       }
     }
     if (b.id) {
-      const existing = await store.get('designs', b.id);
-      if (existing) await store.update('designs', existing.id, { ...existing, ...doc });
-    } else await store.insert('designs', doc);
+      const existing = await req.store.get('designs', b.id);
+      if (existing) await req.store.update('designs', existing.id, { ...existing, ...doc });
+    } else await req.store.insert('designs', doc);
     res.redirect('/settings');
   }));
 
   app.post('/settings/designs/:id/delete', wrap(async (req, res) => {
-    await store.remove('designs', req.params.id);
+    await req.store.remove('designs', req.params.id);
     res.redirect('/settings');
   }));
 
   app.post('/settings/rate-cards', wrap(async (req, res) => {
     const b = req.body;
-    await store.insert('rate_cards', {
+    await req.store.insert('rate_cards', {
       carrier: (b.carrier || '').trim(), service: (b.service || '').trim(),
       max_weight_oz: Number(b.max_weight_oz || 0), price_cents: centsOf(b.price || '0'),
     });
@@ -696,14 +839,14 @@ function createApp() {
   }));
 
   app.post('/settings/rate-cards/:id/delete', wrap(async (req, res) => {
-    await store.remove('rate_cards', req.params.id);
+    await req.store.remove('rate_cards', req.params.id);
     res.redirect('/settings');
   }));
 
   // --- JSON API (calculator widgets + Tillie) ---
   app.post('/api/pricing/calc', (req, res) => {
     const retail = Math.round(Number(req.body.retail || 0) * 100);
-    store.getMeta('pricing').then(pricing => {
+    req.store.getMeta('pricing').then(pricing => {
       const prices = tierPrices(retail, pricing);
       const weight = Number(req.body.weight_oz || 0);
       const out = {};
@@ -715,7 +858,7 @@ function createApp() {
   });
 
   app.post('/api/shipping/estimate', wrap(async (req, res) => {
-    const cards = await store.list('rate_cards');
+    const cards = await req.store.list('rate_cards');
     res.json({ estimates: logic.estimateShipping(cards, Number(req.body.weight_oz || 0)) });
   }));
 
@@ -725,7 +868,7 @@ function createApp() {
   });
 
   app.post('/api/tillie', wrap(async (req, res) => {
-    const d = await allData(store);
+    const d = await allData(req.store);
     const answer = tillie.ask(req.body.question || '', {
       orders: d.orders, materials: d.materials, products: d.products,
       invoices: d.invoices, purchaseOrders: d.purchaseOrders,

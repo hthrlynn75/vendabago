@@ -78,23 +78,35 @@ vendabago.com and vendabago.app.
    open an order, print a packing slip, run the price calculator
    ($8.00 retail should show Friends $4.00 and Wholesale $4.50).
 
-## Access — what this phase is (and isn't)
+## Access — seller accounts & tiers
 
-This build is **single-shop**: one password (`APP_PASSWORD`) guards the
-whole app, and every feature works regardless of the plan shown in
-Settings — plans (Starter $13/mo, Seller $25/mo, Shopkeeper $40/mo) are
-presented and recorded, not enforced.
+This build is **multi-seller**. Sellers sign up at `/signup` with their
+own email + password, choose a shop name and a shop icon, and only ever
+see their own shop's data — every record is stamped with a `shop_id` and
+all reads/writes go through a shop-scoped store facade.
 
-**Not built yet — that's the launch phase:**
+The original `APP_PASSWORD` still works: enter it on the sign-in page
+with the email left blank and it lands in the owner's (legacy) shop,
+which holds all the pre-accounts data. Pre-accounts session cookies are
+honoured too, so the owner is never locked out.
 
-- Multi-user accounts (one login per seller, each with their own shop data)
-- Stripe subscription billing for the three plans, and plan-based feature
-  locking
+**Tiers** (on each shop record: `free | starter | seller | shopkeeper`):
+
+- **Free** — order management only, 15 orders per calendar month. No
+  recipes, inventory/MRP, lots, reports, or packing-slip designer; those
+  routes show an upgrade notice. New signups start here.
+- **Starter / Seller / Shopkeeper** — every feature open. The owner's
+  shop is Shopkeeper. Tier changes are owner-only (legacy sign-in) for
+  now.
+
+**Not built yet — next phases:**
+
+- Stripe subscription billing and self-serve upgrades (tiers are set by
+  the owner until then)
+- Password reset by email
 - Automatic order feeds (the original Muse build read order emails and
   Shopify; here, orders arrive by manual entry until the feeds are wired)
-
-Do not sell subscriptions or invite other sellers until the launch phase
-is built.
+- In-app shipping label purchase (Shippo)
 
 ## Data & seeding
 

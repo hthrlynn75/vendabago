@@ -12,6 +12,7 @@ const path = require('path');
 
 const SEED_DIR = path.join(__dirname, '..', 'seed');
 const COLLECTIONS = [
+  'shops', 'users',
   'designs', 'orders', 'products', 'materials', 'recipes',
   'soap_recipes', 'rate_cards', 'invoices', 'purchase_orders', 'platform_costs',
   'lots',
