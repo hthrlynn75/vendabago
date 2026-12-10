@@ -2,7 +2,7 @@
 
 const {
   money, esc, PLATFORMS, platformLabel, sourceLabel, ORDER_STATUSES,
-  TIERS, fmtDate, todayISO,
+  TIERS, fmtDate, fmtDateShort, todayISO,
 } = require('./util');
 const { lotStatus } = require('./logic');
 const { ICONS, iconSvg } = require('./icons');
@@ -92,10 +92,10 @@ function dashboardPage({ shop, orders, materials, low, toPack, revenueCents, des
   <h1>Dashboard</h1>
   ${lowHtml}
   <div class="cards">
-    <div class="card"><div class="big">${toPack}</div><div class="label">Orders to pack</div></div>
-    <div class="card"><div class="big">${orders.length}</div><div class="label">Orders in the hub</div></div>
-    <div class="card"><div class="big">${money(revenueCents)}</div><div class="label">Sales in the hub</div></div>
-    <div class="card"><div class="big">${low.length}</div><div class="label">Low-stock materials</div></div>
+    <a class="card" href="/orders"><div class="big">${toPack}</div><div class="label">Orders to pack</div></a>
+    <a class="card" href="/orders"><div class="big">${orders.length}</div><div class="label">Orders in the hub</div></a>
+    <a class="card" href="/reports"><div class="big">${money(revenueCents)}</div><div class="label">Sales in the hub</div></a>
+    <a class="card" href="/inventory"><div class="big">${low.length}</div><div class="label">Low-stock materials</div></a>
   </div>
   <div class="panel">
     <h2 style="margin-top:0">Ask ${esc(shop.assistant_name || 'Tillie')}</h2>
@@ -136,28 +136,30 @@ function ordersPage({ shop, orders, filters, msg }) {
       <td>${esc(platformLabel(o.platform))}<br><span class="small muted">${esc(sourceLabel(o.source))}</span></td>
       <td>${esc(o.customer_name || '')}<br><span class="small muted">${esc(o.ship_city || '')}${o.ship_state ? ', ' + esc(o.ship_state) : ''}</span></td>
       <td>${(o.items || []).map(i => `${i.quantity} × ${esc(i.title)}`).join('<br>')}</td>
-      <td>${fmtDate(o.placed_at)}${o.ship_by ? `<br><span class="small muted">Ship by ${esc(o.ship_by)}</span>` : ''}</td>
+      <td>${fmtDateShort(o.placed_at)}${o.ship_by ? `<br><span class="small muted">Ship by ${esc(o.ship_by)}</span>` : ''}</td>
       <td>${statusBadge(o.status)}</td>
       <td class="num">${money(o.total_cents)}</td>
     </tr>`).join('');
   const body = `
   <h1>Orders</h1>
   ${msg ? `<div class="notice">${esc(msg)}</div>` : ''}
-  <form class="filters" method="get" action="/orders">
+  <form class="filters compact" method="get" action="/orders">
     <div><label>Channel</label><select name="platform">${platformOpts}</select></div>
     <div><label>Status</label><select name="status">${statusOpts}</select></div>
     <div><label>Search</label><input name="q" value="${esc(filters.q || '')}" placeholder="Customer, product, order #"></div>
     <div><button type="submit">Filter</button></div>
     <div><a class="btn secondary" href="/orders/new">Add an order by hand</a></div>
   </form>
-  <p class="muted">${orders.length} order${orders.length === 1 ? '' : 's'} shown. Channel feeds: ${PLATFORMS.map(p => `${p.label} — ${p.feed}`).join(' · ')}</p>
+  <p class="muted small" style="margin:2px 0 6px">${orders.length} order${orders.length === 1 ? '' : 's'} shown.</p>
   <form method="post" action="/orders/bulk-status">
-    <div class="filters" style="align-items:end">
-      <div><label>Bulk status — set every ticked order to</label><select name="status">${bulkStatusOpts}</select></div>
-      <div><button type="submit" id="bulk-apply" disabled>Apply</button></div>
-      <div><span class="small muted" id="bulk-count">Tick orders below to update them together.</span></div>
+    <div class="bulkbar">
+      <label class="bulk-all"><input type="checkbox" id="bulk-all" title="Select all shown"> All</label>
+      <span class="small" style="font-weight:700">Bulk status — set ticked orders to</span>
+      <select name="status" aria-label="Bulk status">${bulkStatusOpts}</select>
+      <button type="submit" id="bulk-apply" disabled>Apply</button>
+      <span class="small muted" id="bulk-count">Tick orders below to update them together.</span>
     </div>
-    <table><tr><th><input type="checkbox" id="bulk-all" title="Select all shown"></th><th>Order</th><th>Channel</th><th>Customer</th><th>Items</th><th>Placed</th><th>Status</th><th class="num">Total</th></tr>${rows || '<tr><td colspan="8">No orders match.</td></tr>'}</table>
+    <table class="orders-table"><tr><th></th><th>Order</th><th>Channel</th><th>Customer</th><th>Items</th><th>Date</th><th>Status</th><th class="num">Total</th></tr>${rows || '<tr><td colspan="8">No orders match.</td></tr>'}</table>
   </form>
   <script>
     var checks=[].slice.call(document.querySelectorAll('.order-check'));
@@ -864,6 +866,7 @@ function settingsPage({ shop, designs, pricing, rateCards, canChangeTier }) {
       </div>
     </form>` : ''}
   </div>
+  <p class="muted small">Channel feeds: ${PLATFORMS.map(p => `${p.label} — ${p.feed}`).join(' · ')}</p>
   <div class="grid">
     <div class="panel">
       <h2 style="margin-top:0">Shop</h2>

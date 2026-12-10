@@ -102,10 +102,17 @@ function fmtDate(iso) {
   return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+function fmtDateShort(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 
 module.exports = {
   money, centsOf, esc, PLATFORMS, platformLabel, sourceLabel,
   ORDER_STATUSES, REGIONS, regionOf, TIERS, tierPrices, soapCalc,
-  round2, fmtDate, todayISO,
+  round2, fmtDate, fmtDateShort, todayISO,
 };

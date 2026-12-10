@@ -88,6 +88,9 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px 60px; }
 }
 .card .big { font-family: "Righteous", sans-serif; font-size: 1.8rem; color: var(--orange-dark); }
 .card .label { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
+a.card { display: block; text-decoration: none; color: inherit; cursor: pointer; transition: border-color .12s ease, transform .12s ease; }
+a.card:hover, a.card:focus-visible { border-color: var(--orange-dark); transform: translateY(-2px); }
+a.card:active { transform: translateY(0); }
 
 table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
 th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -131,6 +134,15 @@ form.inline { display: inline; }
 .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin: 12px 0; }
 .filters > div { min-width: 150px; }
 .filters label { margin-top: 0; }
+.filters.compact { gap: 8px; margin: 6px 0 2px; }
+.filters.compact > div { min-width: 118px; }
+.filters.compact > div:last-child { min-width: 0; }
+
+/* Orders: slim bulk-action bar directly above the table */
+.bulkbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 10px; margin: 6px 0 10px; }
+.bulkbar label { margin: 0; display: inline-flex; align-items: center; gap: 5px; }
+.bulkbar select { width: auto; }
+.bulkbar input[type="checkbox"] { width: auto; }
 
 /* Tillie chat */
 .tillie-log { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
@@ -139,6 +151,24 @@ form.inline { display: inline; }
 .msg.bot { background: var(--surface-2); align-self: flex-start; }
 .tillie-form { display: flex; gap: 8px; }
 .tillie-form input { flex: 1; }
+
+/* Orders table → stacked cards on narrow screens (no sideways scrolling) */
+@media (max-width: 640px) {
+  .orders-table { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+  .orders-table tr:first-child { display: none; }
+  .orders-table tr { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 10px 12px; margin-bottom: 10px; }
+  .orders-table td { border-bottom: none; padding: 1px 0; }
+  .orders-table td.num { text-align: left; }
+  .orders-table td input[type="checkbox"] { width: auto; }
+  .orders-table td:nth-child(1) { order: 0; }
+  .orders-table td:nth-child(2) { order: 1; font-size: 1.02rem; }
+  .orders-table td:nth-child(6) { order: 2; }
+  .orders-table td:nth-child(4) { order: 3; }
+  .orders-table td:nth-child(5) { order: 4; }
+  .orders-table td:nth-child(8) { order: 5; font-weight: 700; }
+  .orders-table td:nth-child(7) { order: 6; }
+  .orders-table td:nth-child(3) { order: 7; color: var(--muted); font-size: .88rem; }
+}
 
 /* Print (packing slips, invoices) */
 .print-sheet { background: #fff; color: #222; max-width: 720px; margin: 0 auto; padding: 36px 40px; border-radius: 6px; box-shadow: var(--shadow); }
