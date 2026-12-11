@@ -16,6 +16,7 @@ const NAV = [
   ['/pricing', 'Price Calculator'],
   ['/inventory', 'Inventory / MRP', true],
   ['/lots', 'Lots', true],
+  ['/labels', 'Labels', true],
   ['/invoices', 'Invoices'],
   ['/purchase-orders', 'Purchase Orders'],
   ['/soap', 'Recipes', true],
@@ -578,6 +579,72 @@ function lotDetailPage({ shop, lot, today }) {
 
 module.exports.lotsPage = lotsPage;
 module.exports.lotDetailPage = lotDetailPage;
+
+// ---- Label library ----
+
+function labelsPage({ shop, labels, products, edit, error }) {
+  const productName = id => {
+    const p = (products || []).find(p => p.id === Number(id));
+    return p ? p.title : '';
+  };
+  const productOpts = sel => ['<option value="">No product link</option>']
+    .concat((products || []).map(p =>
+      `<option value="${p.id}" ${Number(sel) === p.id ? 'selected' : ''}>${esc(p.title)}</option>`)).join('');
+  const tiles = (labels || []).map(l => {
+    const thumb = l.content_type === 'application/pdf'
+      ? `<span class="label-pdf"><span class="label-pdf-mark">PDF</span><span class="small muted">${esc(l.original_filename || '')}</span></span>`
+      : `<img src="/labels/${l.id}/file" alt="${esc(l.name)}" loading="lazy">`;
+    return `
+    <div class="label-tile">
+      <a class="label-thumb" href="/labels/${l.id}/file" target="_blank" rel="noopener">${thumb}</a>
+      <div class="label-meta">
+        <div class="label-name">${esc(l.name)}</div>
+        ${l.product_id && productName(l.product_id) ? `<div class="small muted">For: ${esc(productName(l.product_id))}</div>` : ''}
+        ${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}
+        <div class="small muted">Added ${fmtDate(l.uploaded_at)}</div>
+        <div class="label-actions">
+          <a href="/labels/${l.id}/file" target="_blank" rel="noopener">View</a>
+          <a href="/labels/${l.id}/file?download=1">Download</a>
+          <a href="/labels?edit=${l.id}">Edit</a>
+          <form class="inline" method="post" action="/labels/${l.id}/delete" onsubmit="return confirm('Delete this label file?')"><button class="small secondary" type="submit">Delete</button></form>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  const editPanel = edit ? `
+  <form method="post" action="/labels/${edit.id}/update" class="panel">
+    <h3 style="margin-top:0">Edit label — ${esc(edit.name)}</h3>
+    <div class="grid">
+      <div><label>Name</label><input name="name" value="${esc(edit.name)}"></div>
+      <div><label>Link to a product</label><select name="product_id">${productOpts(edit.product_id)}</select></div>
+    </div>
+    <label>Note</label><input name="note" value="${esc(edit.note || '')}">
+    <p class="small muted">File: ${esc(edit.original_filename || '')} · Added ${fmtDate(edit.uploaded_at)} · <a href="/labels/${edit.id}/file" target="_blank" rel="noopener">View the file</a></p>
+    <p><button type="submit">Save changes</button> <a class="btn secondary" href="/labels">Cancel</a></p>
+  </form>` : '';
+  const body = `
+  <h1>Labels</h1>
+  <p class="muted">Every label file for your shop in one place — soaps, candles, balms, all of it. Click a tile to see the full file.</p>
+  ${error ? `<div class="alert"><strong>Upload didn't go through:</strong> ${esc(error)}</div>` : ''}
+  <form method="post" action="/labels" enctype="multipart/form-data" class="panel">
+    <h3 style="margin-top:0">Add a label</h3>
+    <label>Label file — PNG, JPG, WebP or PDF, up to 10 MB</label>
+    <input type="file" name="file" accept=".png,.jpg,.jpeg,.webp,.pdf" required>
+    <div class="grid">
+      <div><label>Name (optional — the file name is used if you leave this blank)</label><input name="name"></div>
+      <div><label>Link to a product (optional)</label><select name="product_id">${productOpts(null)}</select></div>
+    </div>
+    <label>Note (optional)</label><input name="note" placeholder="e.g. Front label, 2 oz tin, 2026 artwork">
+    <p style="margin-top:14px"><button type="submit">Upload label</button></p>
+  </form>
+  ${editPanel}
+  ${labels && labels.length
+    ? `<div class="label-grid">${tiles}</div>`
+    : '<p class="muted">No labels yet — upload your first one above and it will show up here as a tile.</p>'}`;
+  return layout({ title: 'Labels', active: '/labels', shop, body });
+}
+
+module.exports.labelsPage = labelsPage;
 
 // ---- Invoices ----
 

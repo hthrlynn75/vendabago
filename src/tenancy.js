@@ -18,7 +18,7 @@ const path = require('path');
 const TENANT_COLLECTIONS = [
   'designs', 'orders', 'products', 'materials', 'recipes',
   'soap_recipes', 'rate_cards', 'invoices', 'purchase_orders', 'platform_costs',
-  'lots',
+  'lots', 'labels', 'label_files',
 ];
 
 function readSeedJson(name) {

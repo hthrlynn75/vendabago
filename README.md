@@ -4,8 +4,10 @@ Every marketplace order in one spot: Etsy, TikTok Shop, Lemon8, Vinted,
 Whatnot, Facebook, Instagram, your website (WooCommerce), Shopify, eBay —
 with packing slips, shipping estimates from your own rate cards, sales and
 profit reports, a pricing calculator with customer tiers, MRP inventory,
-invoices, purchase orders, a soap recipe library, and Tillie, the shop
-assistant who answers from your own numbers.
+invoices, purchase orders, a soap recipe library, a label library (upload
+label artwork — PNG, JPG, WebP or PDF up to 10 MB — stored in the database
+and browsed as a tile grid, each label optionally linked to a product),
+and Tillie, the shop assistant who answers from your own numbers.
 
 This is the standalone version of Vendabago, packaged to deploy on
 [Render](https://render.com) (web service + Postgres) under
@@ -93,8 +95,8 @@ honoured too, so the owner is never locked out.
 **Tiers** (on each shop record: `free | starter | seller | shopkeeper`):
 
 - **Free** — order management only, 15 orders per calendar month. No
-  recipes, inventory/MRP, lots, reports, or packing-slip designer; those
-  routes show an upgrade notice. New signups start here.
+  recipes, inventory/MRP, lots, labels, reports, or packing-slip designer;
+  those routes show an upgrade notice. New signups start here.
 - **Starter / Seller / Shopkeeper** — every feature open. The owner's
   shop is Shopkeeper. Tier changes are owner-only (legacy sign-in) for
   now.

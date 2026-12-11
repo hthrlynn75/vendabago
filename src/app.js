@@ -148,6 +148,7 @@ function createApp() {
   const PAID_FEATURES = [
     [/^\/inventory(\/|$)/, 'Inventory / MRP'],
     [/^\/lots(\/|$)/, 'Lots'],
+    [/^\/labels(\/|$)/, 'Label library'],
     [/^\/soap(\/|$)/, 'Recipes'],
     [/^\/recipes(\/|$)/, 'Recipes'],
     [/^\/reports(\/|$)/, 'Reports'],
@@ -567,6 +568,143 @@ function createApp() {
     if (!lot) return res.status(404).send('Lot not found');
     const d = await allData(req.store);
     res.send(views.lotDetailPage({ shop: d.shop, lot, today: util.todayISO() }));
+  }));
+
+  // --- label library ---
+  // Label artwork lives in the store, never on disk (Render's disk is
+  // ephemeral): metadata in `labels`, the file bytes (base64) in a separate
+  // `label_files` doc so listing pages stay light. Both collections are
+  // tenant-scoped, so a shop only ever sees its own labels.
+  const LABEL_MAX_BYTES = 10 * 1024 * 1024; // 10 MB per file, stated in the UI
+  const LABEL_TYPES = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp', '.pdf': 'application/pdf',
+  };
+
+  function readRawBody(req, cap) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on('data', chunk => {
+        size += chunk.length;
+        if (size > cap) {
+          const err = new Error('Upload too large');
+          err.code = 'TOO_LARGE';
+          req.destroy();
+          reject(err);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+
+  async function renderLabels(req, res, extra = {}) {
+    const labels = [...(await req.store.list('labels'))]
+      .sort((a, b) => String(b.uploaded_at || '').localeCompare(String(a.uploaded_at || '')) || (b.id - a.id));
+    const products = await req.store.list('products');
+    const shop = await req.store.getMeta('shop');
+    const edit = extra.editId ? labels.find(l => l.id === Number(extra.editId)) || null : null;
+    res.send(views.labelsPage({ shop, labels, products, edit, error: extra.error || '' }));
+  }
+
+  app.get('/labels', wrap(async (req, res) => {
+    await renderLabels(req, res, { editId: req.query.edit });
+  }));
+
+  app.post('/labels', wrap(async (req, res) => {
+    const contentType = String(req.headers['content-type'] || '');
+    if (!contentType.startsWith('multipart/form-data')) return res.redirect('/labels');
+    let form;
+    try {
+      // Multipart overhead rides on top of the file, so the raw cap is
+      // the file cap plus room for the form fields and boundaries.
+      const raw = await readRawBody(req, LABEL_MAX_BYTES + 1024 * 1024);
+      const parsed = new Request('http://vendabago.local/labels', {
+        method: 'POST', headers: { 'content-type': contentType }, body: raw,
+      });
+      form = await parsed.formData();
+    } catch (err) {
+      if (err.code === 'TOO_LARGE') {
+        return renderLabels(req, res, { error: 'That file is over the 10 MB limit — please upload a smaller label file.' });
+      }
+      throw err;
+    }
+    const file = form.get('file');
+    if (!file || typeof file.arrayBuffer !== 'function' || !file.size) {
+      return renderLabels(req, res, { error: 'Choose a label file to upload first.' });
+    }
+    const originalFilename = String(file.name || 'label');
+    const ext = (originalFilename.toLowerCase().match(/\.[a-z0-9]+$/) || [''])[0];
+    const mime = LABEL_TYPES[ext];
+    if (!mime) {
+      return renderLabels(req, res, { error: 'Labels must be PNG, JPG, WebP or PDF files.' });
+    }
+    if (file.size > LABEL_MAX_BYTES) {
+      return renderLabels(req, res, { error: 'That file is over the 10 MB limit — please upload a smaller label file.' });
+    }
+    let productId = null;
+    const productRaw = String(form.get('product_id') || '');
+    if (productRaw) {
+      const product = await req.store.get('products', productRaw);
+      if (product) productId = product.id;
+    }
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const fileDoc = await req.store.insert('label_files', {
+      data_base64: bytes.toString('base64'), size_bytes: bytes.length,
+    });
+    await req.store.insert('labels', {
+      name: String(form.get('name') || '').trim() || originalFilename,
+      note: String(form.get('note') || '').trim(),
+      product_id: productId,
+      original_filename: originalFilename,
+      content_type: mime,
+      size_bytes: bytes.length,
+      file_doc_id: fileDoc.id,
+      uploaded_at: new Date().toISOString(),
+    });
+    return res.redirect('/labels');
+  }));
+
+  app.get('/labels/:id/file', wrap(async (req, res) => {
+    const label = await req.store.get('labels', req.params.id);
+    if (!label) return res.status(404).send('Label not found');
+    const fileDoc = label.file_doc_id ? await req.store.get('label_files', label.file_doc_id) : null;
+    if (!fileDoc || !fileDoc.data_base64) return res.status(404).send('Label file not found');
+    const buf = Buffer.from(fileDoc.data_base64, 'base64');
+    const safeName = String(label.original_filename || 'label').replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Type', label.content_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${safeName}"`);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  }));
+
+  app.post('/labels/:id/update', wrap(async (req, res) => {
+    const label = await req.store.get('labels', req.params.id);
+    if (!label) return res.status(404).send('Label not found');
+    let productId = null;
+    if (req.body.product_id) {
+      const product = await req.store.get('products', req.body.product_id);
+      if (product) productId = product.id;
+    }
+    await req.store.update('labels', label.id, {
+      ...label,
+      name: String(req.body.name || '').trim() || label.name,
+      note: String(req.body.note || '').trim(),
+      product_id: productId,
+    });
+    return res.redirect('/labels');
+  }));
+
+  app.post('/labels/:id/delete', wrap(async (req, res) => {
+    const label = await req.store.get('labels', req.params.id);
+    if (label) {
+      if (label.file_doc_id) await req.store.remove('label_files', label.file_doc_id);
+      await req.store.remove('labels', label.id);
+    }
+    return res.redirect('/labels');
   }));
 
   // --- invoices ---
