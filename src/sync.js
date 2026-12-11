@@ -25,7 +25,8 @@
 // and Castor Oil are among the unpriced in this data — both sit in
 // almost every soap BOM. Their receipt prices were found in the Dec 11
 // dig and are filled in separately (fill-only, never overwriting) by
-// src/costfill.js; Lard's price is still Heather's to give.
+// src/costfill.js; Lard's price came from Heather herself on Dec 11
+// (Publix, $15 for 128 oz) and is filled by src/costfill.js the same way.
 //
 // BOMs are stored under the standalone app's clean product titles
 // ("The GOAT", not the Space's "The GOAT Soap") so they match product

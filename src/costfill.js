@@ -1,4 +1,4 @@
-// Receipt-price fill for two materials the Dec 8 sync imported uncosted.
+// Price fill for the materials the Dec 8 sync imported uncosted.
 //
 // The Dec 8 sync (src/sync.js) brought Olive Oil (pomace) and Castor Oil
 // in with cost null — their prices were "pending the Amazon receipt dig"
@@ -21,9 +21,11 @@
 // anywhere were the two receipts above.
 //
 // Lard was searched the same way and has NO emailed receipt anywhere
-// (consistent with the Dec 7 note: bought at Publix in-store), so it is
-// deliberately NOT in this fill — Asgard's Wood stays "cost incomplete"
-// naming Lard until Heather gives that price.
+// (consistent with the Dec 7 note: bought at Publix in-store). Heather
+// gave the price directly on Dec 11, 2026: $15 for 128 oz at Publix =
+// $0.1171875/oz, stored as 11.72 cents/oz (same two-decimal rounding as
+// the castor fill). With Lard priced, Asgard's Wood — the last BOM'd
+// product with an unpriced ingredient — costs out complete.
 //
 // Like the catalog backfill and the Dec 8 sync, this runs inside the
 // tenancy migration on every boot, for Heather's legacy shop only, and
@@ -42,6 +44,11 @@ const COST_FILLS = [
     name: 'Castor Oil',
     cost_per_unit_cents: 18.72,
     note: 'Price from emailed receipt, found Dec 11 2026: Wholesale Supplies Plus order WSP-2648134 (Sep 24 2026), Castor Oil 7 lb, $20.97 = $0.1872/oz.',
+  },
+  {
+    name: 'Lard',
+    cost_per_unit_cents: 11.72,
+    note: 'Publix — $15 for 128 oz, per Heather Dec 11, 2026 = $0.1171875/oz.',
   },
 ];
 
