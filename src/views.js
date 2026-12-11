@@ -5,6 +5,7 @@ const {
   TIERS, fmtDate, fmtDateShort, todayISO, soapCalc,
 } = require('./util');
 const { lotStatus, namesClearlyMatch } = require('./logic');
+const { compareSummary, formatPerUnit, APPROVED_STORES } = require('./sourcing');
 const { ICONS, iconSvg } = require('./icons');
 
 // Third element: paid-tier feature (hidden from Free shops, whose plan is
@@ -17,6 +18,7 @@ const NAV = [
   ['/inventory', 'Inventory / MRP', true],
   ['/lots', 'Lots', true],
   ['/labels', 'Labels', true],
+  ['/sourcing', 'Sourcing', true],
   ['/invoices', 'Invoices'],
   ['/purchase-orders', 'Purchase Orders'],
   ['/soap', 'Recipes', true],
@@ -1181,3 +1183,114 @@ module.exports.signupPage = signupPage;
 module.exports.upgradePage = upgradePage;
 module.exports.iconPickerHtml = iconPickerHtml;
 module.exports.PLANS = PLANS;
+
+// ---- Sourcing ----
+//
+// Price comparison across the shop's own trusted US suppliers. Two
+// lists, kept separate: verified prices (her approved stores and the
+// suppliers she has marked trusted) drive the comparison and the
+// "cheapest" call; prices from any other store sit in their own
+// "Not verified" list and are never the recommended buy. Every source
+// is in the US, and every price here is one the shop saved itself.
+
+function sourcingPage({ shop, materials, quotes, error, today }) {
+  const materialById = new Map((materials || []).map(m => [m.id, m]));
+  const verifiedByMaterial = new Map();
+  const unverified = [];
+  for (const q of quotes || []) {
+    if (q.trusted) {
+      if (!verifiedByMaterial.has(q.material_id)) verifiedByMaterial.set(q.material_id, []);
+      verifiedByMaterial.get(q.material_id).push(q);
+    } else {
+      unverified.push(q);
+    }
+  }
+  const unverifiedCount = new Map();
+  for (const q of unverified) unverifiedCount.set(q.material_id, (unverifiedCount.get(q.material_id) || 0) + 1);
+
+  const materialOpts = (materials || []).map(m =>
+    `<option value="${m.id}">${esc(m.name)} (${esc(m.unit)})</option>`).join('');
+  const unitOpts = ['oz', 'lb', 'fl oz', 'gal', 'each', 'bag', 'sheet']
+    .map(u => `<option value="${u}">${u}</option>`).join('');
+
+  const quoteRow = (q, m, showMaterial) => {
+    const pkg = q.price_cents !== null && q.price_cents !== undefined
+      ? `${money(q.price_cents)}${q.package_size ? ` for ${q.package_size} ${esc(q.package_unit || '')}` : ''}`
+      : '<span class="muted">per-unit price on record</span>';
+    const perUnit = q.per_unit_cents !== null && q.per_unit_cents !== undefined
+      ? formatPerUnit(q.per_unit_cents, m.unit)
+      : '<span class="muted">—</span>';
+    const link = q.url ? ` · <a href="${esc(q.url)}" target="_blank" rel="noopener">Listing</a>` : '';
+    const trustBtn = q.trusted
+      ? ''
+      : ` <form class="inline" method="post" action="/sourcing/quotes/${q.id}/trust"><button class="small secondary" type="submit">Mark ${esc(q.vendor)} trusted</button></form>`;
+    return `
+      <tr>
+        <td>${showMaterial ? `<strong>${esc(m.name)}</strong><br>` : ''}${esc(q.vendor)}${trustBtn}<br><span class="small muted">${esc(q.note || '')}</span></td>
+        <td>${pkg}</td>
+        <td class="num">${perUnit}</td>
+        <td>${q.date_checked ? fmtDate(q.date_checked) : '<span class="muted">date not recorded</span>'}${link}</td>
+        <td><form class="inline" method="post" action="/sourcing/quotes/${q.id}/delete" onsubmit="return confirm('Delete this quote?')"><button class="small secondary" type="submit">Delete</button></form></td>
+      </tr>`;
+  };
+
+  const cards = (materials || []).map(m => {
+    const list = [...(verifiedByMaterial.get(m.id) || [])].sort((a, b) =>
+      String(b.date_checked || '').localeCompare(String(a.date_checked || '')) || (b.id - a.id));
+    const summary = compareSummary(m, list);
+    const current = m.cost_per_unit_cents !== null && m.cost_per_unit_cents !== undefined
+      ? formatPerUnit(m.cost_per_unit_cents, m.unit)
+      : '<span class="muted">no cost recorded</span>';
+    const extra = unverifiedCount.get(m.id)
+      ? `<p class="small muted" style="margin:4px 0">${unverifiedCount.get(m.id)} unverified price${unverifiedCount.get(m.id) === 1 ? '' : 's'} for this material in the Not verified list below — not counted here.</p>`
+      : '';
+    return `
+    <div class="panel">
+      <h3 style="margin-top:0">${esc(m.name)}</h3>
+      <p style="margin:4px 0">Your recorded cost: <strong>${current}</strong><br>
+      <strong>${esc(summary.text)}</strong></p>
+      ${extra}
+      ${list.length
+        ? `<table><tr><th>Supplier</th><th>Package</th><th class="num">Per ${esc(m.unit)}</th><th>Checked</th><th></th></tr>${list.map(q => quoteRow(q, m, false)).join('')}</table>`
+        : ''}
+    </div>`;
+  }).join('');
+
+  const unverifiedSection = unverified.length ? `
+  <div class="panel">
+    <h2 style="margin-top:0">Not verified — check before trusting</h2>
+    <p class="muted">Prices from stores that are not on your approved list and have not been marked trusted. They are kept out of the comparison above and are never the recommended buy. If a supplier earns your trust, mark them trusted and their prices join the comparison.</p>
+    <table><tr><th>Material / Supplier</th><th>Package</th><th class="num">Per unit</th><th>Checked</th><th></th></tr>
+    ${[...unverified].sort((a, b) => (a.id - b.id)).map(q => quoteRow(q, materialById.get(q.material_id) || { name: '', unit: '' }, true)).join('')}
+    </table>
+  </div>` : '';
+
+  const body = `
+  <h1>Sourcing</h1>
+  <p class="muted">Your material prices, side by side across the suppliers you already buy from — so the cheapest one is easy to spot. The comparison runs on verified prices only: your receipts, and prices checked at your approved stores. Vendabago does not go shopping at random stores, and every source is in the US.</p>
+  <p class="muted">Your approved stores for price checks: <strong>${APPROVED_STORES.map(esc).join(', ')}</strong>, and suppliers' own Shopify stores. Prices from your other regular suppliers are here too — they are what you actually paid, and your recorded costs are built from them.</p>
+  ${error ? `<div class="alert"><strong>Not saved:</strong> ${esc(error)}</div>` : ''}
+  <form method="post" action="/sourcing/quotes" class="panel">
+    <h3 style="margin-top:0">Add a price you checked</h3>
+    <div class="grid">
+      <div><label>Material</label><select name="material_id" required>${materialOpts}</select></div>
+      <div><label>Supplier</label><input name="vendor" list="approved-stores" required placeholder="One of your trusted suppliers">
+        <datalist id="approved-stores">${APPROVED_STORES.map(s => `<option value="${esc(s)}">`).join('')}</datalist></div>
+      <div><label>Country</label><input name="vendor_country" value="US"></div>
+      <div><label>Package price ($)</label><input name="price" type="number" step="0.01" min="0" placeholder="e.g. 20.97"></div>
+      <div><label>Package size</label><input name="package_size" type="number" step="any" min="0" placeholder="e.g. 7"></div>
+      <div><label>Package unit</label><select name="package_unit">${unitOpts}</select></div>
+      <div><label>Date checked</label><input name="date_checked" type="date" value="${esc(today || '')}"></div>
+      <div><label>Listing URL (optional)</label><input name="url" placeholder="https://…"></div>
+    </div>
+    <label>Note (optional)</label><input name="note" placeholder="e.g. Receipt, order #, or where you saw it">
+    <label style="font-weight:400"><input type="checkbox" name="trusted" value="yes" style="width:auto"> This is one of my trusted suppliers (stores on the approved list are verified automatically)</label>
+    <p class="small muted">A price from a store that is not on your approved list is saved under "Not verified" until you mark that supplier trusted — it never counts as the cheapest. Use the material's own unit, or lb / gal — Vendabago converts so the per-unit prices line up. US suppliers only.</p>
+    <p><button type="submit">Save price</button></p>
+  </form>
+  ${cards || '<p class="muted">No materials yet — add materials in Inventory / MRP first.</p>'}
+  ${unverifiedSection}`;
+  return layout({ title: 'Sourcing', active: '/sourcing', shop, body });
+}
+
+module.exports.sourcingPage = sourcingPage;

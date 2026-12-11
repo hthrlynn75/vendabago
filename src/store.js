@@ -15,7 +15,7 @@ const COLLECTIONS = [
   'shops', 'users',
   'designs', 'orders', 'products', 'materials', 'recipes',
   'soap_recipes', 'rate_cards', 'invoices', 'purchase_orders', 'platform_costs',
-  'lots', 'labels', 'label_files',
+  'lots', 'labels', 'label_files', 'sourcing_quotes',
 ];
 const SINGLETONS = ['shop', 'pricing'];
 

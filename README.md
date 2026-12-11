@@ -9,6 +9,9 @@ label artwork — PNG, JPG, WebP or PDF up to 10 MB — stored in the database
 and browsed as a tile grid, each label optionally linked to a product;
 the owner's shop is seeded with her own label files, PDFs carrying a
 rendered first-page preview so their tiles show the real artwork),
+a sourcing page (each material's recorded cost side by side with the
+cheapest price from your trusted US suppliers; prices from other stores
+sit on a separate "not verified" list until you mark the vendor trusted),
 and Tillie, the shop assistant who answers from your own numbers.
 
 This is the standalone version of Vendabago, packaged to deploy on
@@ -97,7 +100,7 @@ honoured too, so the owner is never locked out.
 **Tiers** (on each shop record: `free | starter | seller | shopkeeper`):
 
 - **Free** — order management only, 15 orders per calendar month. No
-  recipes, inventory/MRP, lots, labels, reports, or packing-slip designer;
+  recipes, inventory/MRP, lots, labels, sourcing, reports, or packing-slip designer;
   those routes show an upgrade notice. New signups start here.
 - **Starter / Seller / Shopkeeper** — every feature open. The owner's
   shop is Shopkeeper. Tier changes are owner-only (legacy sign-in) for

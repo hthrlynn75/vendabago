@@ -13,6 +13,7 @@ const util = require('./util');
 const logic = require('./logic');
 const tillie = require('./tillie');
 const views = require('./views');
+const sourcing = require('./sourcing');
 const tenancy = require('./tenancy');
 const icons = require('./icons');
 
@@ -149,6 +150,7 @@ function createApp() {
     [/^\/inventory(\/|$)/, 'Inventory / MRP'],
     [/^\/lots(\/|$)/, 'Lots'],
     [/^\/labels(\/|$)/, 'Label library'],
+    [/^\/sourcing(\/|$)/, 'Sourcing'],
     [/^\/soap(\/|$)/, 'Recipes'],
     [/^\/recipes(\/|$)/, 'Recipes'],
     [/^\/reports(\/|$)/, 'Reports'],
@@ -720,6 +722,80 @@ function createApp() {
       await req.store.remove('labels', label.id);
     }
     return res.redirect('/labels');
+  }));
+
+  // --- sourcing ---
+  // Price comparison across the shop's own trusted US suppliers. Quotes
+  // are saved prices (receipts, or prices checked by hand) — Vendabago
+  // never goes shopping at random stores, and never outside the US.
+  async function renderSourcing(req, res, extra = {}) {
+    const shop = await req.store.getMeta('shop');
+    const materials = [...(await req.store.list('materials'))]
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const quotes = await req.store.list('sourcing_quotes');
+    res.send(views.sourcingPage({
+      shop, materials, quotes, error: extra.error || '', today: util.todayISO(),
+    }));
+  }
+
+  app.get('/sourcing', wrap(async (req, res) => {
+    await renderSourcing(req, res);
+  }));
+
+  app.post('/sourcing/quotes', wrap(async (req, res) => {
+    const b = req.body;
+    const material = b.material_id ? await req.store.get('materials', b.material_id) : null;
+    if (!material) return renderSourcing(req, res, { error: 'Pick the material this price is for.' });
+    const vendor = String(b.vendor || '').trim();
+    if (!vendor) return renderSourcing(req, res, { error: 'Name the supplier this price came from.' });
+    // US sources only — anything else is not saved.
+    const countryRaw = String(b.vendor_country || 'US').trim();
+    if (!/^(us|usa|u\.s\.a?\.?|united states)$/i.test(countryRaw)) {
+      return renderSourcing(req, res, { error: 'Sourcing only compares US suppliers — that quote was not saved.' });
+    }
+    const priceCents = b.price === '' || b.price === undefined ? null : centsOf(b.price);
+    const size = b.package_size === '' || b.package_size === undefined ? null : Number(b.package_size);
+    const unit = String(b.package_unit || material.unit || '').trim();
+    const perUnit = sourcing.perUnitCents(
+      { price_cents: priceCents, package_size: size, package_unit: unit }, material.unit);
+    const url = String(b.url || '').trim();
+    await req.store.insert('sourcing_quotes', {
+      material_id: material.id,
+      vendor,
+      vendor_country: 'US',
+      // Vendors on Heather's approved store list are trusted by
+      // definition; any other vendor is trusted only when she ticks
+      // the box (or marks it trusted later).
+      trusted: b.trusted === 'yes' || sourcing.isApprovedStore(vendor),
+      price_cents: priceCents,
+      package_size: size,
+      package_unit: unit || null,
+      per_unit_cents: perUnit,
+      url: /^https?:\/\//i.test(url) ? url : '',
+      date_checked: /^\d{4}-\d{2}-\d{2}$/.test(String(b.date_checked || '')) ? String(b.date_checked) : util.todayISO(),
+      note: String(b.note || '').trim(),
+    });
+    return res.redirect('/sourcing');
+  }));
+
+  // Marking a vendor trusted flags every quote from that vendor in the
+  // shop — trust is about the supplier, not one price.
+  app.post('/sourcing/quotes/:id/trust', wrap(async (req, res) => {
+    const quote = await req.store.get('sourcing_quotes', req.params.id);
+    if (!quote) return res.status(404).send('Quote not found');
+    const quotes = await req.store.list('sourcing_quotes');
+    const key = String(quote.vendor || '').trim().toLowerCase();
+    for (const q of quotes) {
+      if (String(q.vendor || '').trim().toLowerCase() === key && !q.trusted) {
+        await req.store.update('sourcing_quotes', q.id, { ...q, trusted: true });
+      }
+    }
+    return res.redirect('/sourcing');
+  }));
+
+  app.post('/sourcing/quotes/:id/delete', wrap(async (req, res) => {
+    await req.store.remove('sourcing_quotes', req.params.id);
+    return res.redirect('/sourcing');
   }));
 
   // --- invoices ---

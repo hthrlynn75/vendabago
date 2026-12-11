@@ -18,7 +18,7 @@ const path = require('path');
 const TENANT_COLLECTIONS = [
   'designs', 'orders', 'products', 'materials', 'recipes',
   'soap_recipes', 'rate_cards', 'invoices', 'purchase_orders', 'platform_costs',
-  'lots', 'labels', 'label_files',
+  'lots', 'labels', 'label_files', 'sourcing_quotes',
 ];
 
 function readSeedJson(name) {
@@ -201,6 +201,15 @@ async function migrateTenancy(store) {
     await seedLegacyLabels(store, legacy);
   } catch (err) {
     console.error('Label seed failed (continuing):', err);
+  }
+  // Sourcing seed quotes: the prices on her own receipts, from the
+  // suppliers she already trusts — insert-only, matched on material +
+  // vendor + date, same legacy shop; see src/sourcing.js.
+  try {
+    const { seedLegacySourcingQuotes } = require('./sourcing');
+    await seedLegacySourcingQuotes(store, legacy);
+  } catch (err) {
+    console.error('Sourcing quote seed failed (continuing):', err);
   }
   return legacy;
 }
