@@ -31,6 +31,22 @@
 // records exactly; the amounts and material choices are the Dec 8 ones,
 // including the two tallows: The GOAT uses the Brooksie grass-fed tallow,
 // the other HP/CP bars use Butcher Boy, and Asgard's Wood uses lard.
+//
+// Dec 11 additions — documents Heather sent that morning, folded in
+// where they speak (her own documents outrank earlier summaries):
+//  - Her 224 oz master batch sheet: the same oil blend as Big Lather,
+//    sized for 224 fl oz of mold capacity. Added as its OWN recipe —
+//    not merged into Big Lather or the HP base.
+//  - The Dark Garden spray batch recipe (PDF): a per-bottle BOM for
+//    Dark Garden Room Spray. Its "Rose fragrance oil" is her Bohemian
+//    Rose — the only rose fragrance oil in her records.
+// The three Concept-to-Launch docs (Blackhole Sun, Honey Hush, Year of
+// the Goat) and the Master Product Tracker turned out to be blank
+// templates — no formula amounts or costs filled in anywhere — so they
+// added nothing, and Blackhole Sun's charcoal + zeolite amounts remain
+// unstated in every source. The Whipped Shea Body Butter sheet has full
+// amounts but is not imported: the soap library's data model is
+// soap-only (oils + lye calculation) and a body butter is not a soap.
 
 // --- materials (Space records, Dec 8) ---
 
@@ -146,6 +162,25 @@ const SOAP_RECIPES = [
     notes: "Heather's own Grease Beast recipe card (sent Dec 8 2026). Double batch: 24 round 4 oz bars, 2 molds of 12. Oils total 64 oz — no tallow, no shea. Lye: 18.40 oz of 50% premixed NaOH solution (9.20 oz NaOH + 9.20 oz water) plus 10.32 oz additional distilled water; total water 19.52 oz. Add fine pumice 1.28 oz dispersed in a little batter at trace. Cure 4-6 weeks. Card's own warnings: superfat approx 15% from typical SAP values — recheck in a trusted lye calculator with exact oils, and confirm the premix is truly 50% NaOH by weight before making.",
   },
   {
+    // Heather's 224 oz master batch sheet (sent Dec 11 2026). Same oil
+    // blend and percentages as Big Lather, scaled for molds holding
+    // 224 fl oz total — the sheet's own basis is the 48 fl oz mold
+    // recipe (36 oz oils + 10.14 oz of 50% lye solution) x 4.6667. Kept
+    // as its own recipe, per the sheet: it is the unscented/uncolored
+    // master base the Autumn Walk Home / Black Hole Sun bars are built
+    // on, divided and finished per soap.
+    name: 'Master Soap Base — 224 fl oz Mold (168 oz oils)', method: 'cold_process',
+    oils: [
+      { name: 'Beef tallow', ounces: 67.2, sap_naoh: 0.1405 },
+      { name: 'Coconut oil', ounces: 42, sap_naoh: 0.183 },
+      { name: 'Olive oil', ounces: 36.96, sap_naoh: 0.135 },
+      { name: 'Shea butter', ounces: 13.44, sap_naoh: 0.128 },
+      { name: 'Castor oil', ounces: 8.4, sap_naoh: 0.128 },
+    ],
+    superfat_pct: 5, water_pct_of_oils: 14.1, fragrance: '',
+    notes: "Heather's 224 oz master batch sheet (sent Dec 11 2026), based on the established Autumn Walk Home / Black Hole Sun base: 168.00 oz oils + 47.32 oz of 50% premixed NaOH solution (23.66 oz NaOH + 23.66 oz water), no additional water, 5% superfat — 215.32 oz total base batter. Same oil blend as Big Lather at a different scale (molds holding 224 fl oz total). Use as the unscented/uncolored master base: divide the finished base among individual soap batches, then add each soap's fragrance, colorants, zeolite, charcoal, honey, or other additives separately. Sheet's own safety check: it is a direct scale-up of the saved 36 oz oil formula — independently verify the lye amount in a trusted soap calculator for these exact oils and 5% superfat before making the batch.",
+  },
+  {
     name: 'Sunny Side Up — Cold Process Dish Soap (24 pucks)', method: 'cold_process',
     oils: [
       { name: 'Coconut oil', ounces: 30.65, sap_naoh: 0.183 },
@@ -189,6 +224,20 @@ const BOMS = [
   {
     product_title: 'Sunny Side Up Refill',
     lines: [['Coconut Oil', 1.277], ['Palm Oil', 0.491], ['Castor Oil', 0.197], ['Citric Acid', 0.03]],
+  },
+  {
+    // Dark Garden spray batch recipe (Heather's PDF, sent Dec 11 2026):
+    // 32 fl oz batch fills eight 4 fl oz bottles — base 31.36, Dark
+    // Orchard 0.24, Rose 0.16, Alchemy 0.24 — divided by 8 per bottle.
+    // Amounts are fl oz, matching these materials' units. "Rose" is her
+    // Bohemian Rose fragrance oil (the only rose FO in her records).
+    product_title: 'Dark Garden Room Spray',
+    lines: [
+      ['Unscented Body Mist / Linen Spray Base', 3.92],
+      ['Fragrance Oil - Dark Orchard', 0.03],
+      ['Fragrance Oil - Bohemian Rose', 0.02],
+      ['Fragrance Oil - Alchemy', 0.03],
+    ],
   },
 ];
 

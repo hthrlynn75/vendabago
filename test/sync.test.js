@@ -43,13 +43,13 @@ test('fresh sync imports all materials, soap recipes and BOMs for the legacy sho
   assert.equal(r.materialsInserted, MATERIALS.length);
   assert.equal(MATERIALS.length, 49); // 46 Space records + witch hazel, arnica, geranium
   assert.equal(r.soapRecipesInserted, SOAP_RECIPES.length);
-  assert.equal(SOAP_RECIPES.length, 4);
+  assert.equal(SOAP_RECIPES.length, 5);
   assert.equal(r.bomsInserted, BOMS.length);
-  assert.equal(BOMS.length, 11);
+  assert.equal(BOMS.length, 12);
   assert.deepEqual(r.bomsSkipped, []);
   assert.equal(mine(store, 'materials').length, 49);
-  assert.equal(mine(store, 'soap_recipes').length, 4);
-  assert.equal(mine(store, 'recipes').length, 11);
+  assert.equal(mine(store, 'soap_recipes').length, 5);
+  assert.equal(mine(store, 'recipes').length, 12);
 });
 
 test('materials with no recorded price import with cost null — never invented', async () => {
@@ -85,6 +85,13 @@ test('soap recipes import with the right process and grouping names', async () =
   assert.ok(!grease.oils.some(o => /tallow|shea/i.test(o.name)));
   const sunny = recipes.find(r => r.name.includes('Sunny Side Up'));
   assert.equal(sunny.oils.reduce((s, o) => s + o.ounces, 0), 47.16);
+  // The 224 oz master batch (her Dec 11 sheet): Big Lather's blend at
+  // 168 oz oils, its own recipe in the master group.
+  const m224 = recipes.find(r => r.name.includes('224 fl oz'));
+  assert.equal(m224.method, 'cold_process');
+  assert.equal(m224.oils.reduce((s, o) => s + o.ounces, 0), 168);
+  assert.equal(m224.superfat_pct, 5);
+  assert.deepEqual(m224.oils.map(o => o.ounces), [67.2, 42, 36.96, 13.44, 8.4]);
 });
 
 test('sync is idempotent: repeat runs insert nothing and change nothing', async () => {
@@ -223,6 +230,17 @@ test('derived costs after the sync: every BOM is honestly partial until olive + 
   for (const title of ['The GOAT', 'Blackhole Sun', 'Grease Beast', 'Sunny Side Up Refill']) {
     assert.equal(effectiveCostCents({ title, cost_cents: null }, recipes, materials), null, title);
   }
+
+  // Dark Garden Room Spray (her Dec 11 batch recipe, per bottle: base
+  // 3.92x15 + Dark Orchard 0.03x349 + Bohemian Rose 0.02x349 + Alchemy
+  // 0.03x374 = 87.47 -> 87) is the one fully priced recipe: every
+  // ingredient has a cost, so its derived cost is complete and usable.
+  const darkGarden = costOf('Dark Garden Room Spray');
+  assert.equal(darkGarden.status, 'complete');
+  assert.equal(darkGarden.cost_cents, 87);
+  assert.deepEqual(darkGarden.missing, []);
+  assert.equal(
+    effectiveCostCents({ title: 'Dark Garden Room Spray', cost_cents: null }, recipes, materials), 87);
   // Products with no BOM stay 'none'. (Note: 'Christmas Spell Candle'
   // is not used here — logic's pre-existing containment rule matches it
   // to the Christmas Spell soap BOM, names clearly containing each other.)

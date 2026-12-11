@@ -126,7 +126,8 @@ On every boot, the tenancy migration also backfills the legacy shop
 (only) with the owner's real catalog — the Dec 8 stock-count products
 (`src/catalog.js`) — and her Dec 8 working data (`src/sync.js`): 49
 materials with receipt costs, the Big Lather / Grease Beast / Sunny Side
-Up soap recipes, and per-bar BOMs for 11 products. Both backfills are
+Up / 224 oz master base soap recipes, and per-unit BOMs for 12 products
+(including the Dark Garden room spray, from her batch recipe). Both backfills are
 insert-only and idempotent: they add what is missing and never overwrite
 a record the owner added or edited by hand. (One exception: the seed's
 own untouched Coconut Oil, still carrying the stale $1.20/oz she replaced
