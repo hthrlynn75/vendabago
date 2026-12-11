@@ -184,6 +184,16 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Blackhole Sun additives failed (continuing):', err);
   }
+  // Sweet Almond Oil — a material Heather uses (lip balm, Mellow Goat)
+  // with no record until now; priced from the Velona receipt found in
+  // the Dec 11 dig and confirmed by Heather Dec 11, 2026. Insert-only,
+  // same legacy shop; see src/sweetalmond.js.
+  try {
+    const { addSweetAlmondOil } = require('./sweetalmond');
+    await addSweetAlmondOil(store, legacy);
+  } catch (err) {
+    console.error('Sweet Almond Oil material failed (continuing):', err);
+  }
   // Heather's label files (uploaded Dec 11, 2026) — insert-only by name,
   // same legacy shop; see src/labelseed.js.
   try {
