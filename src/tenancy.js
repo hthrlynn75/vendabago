@@ -211,6 +211,16 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Sourcing quote seed failed (continuing):', err);
   }
+  // First live price-check pass (Dec 11, 2026): current shelf prices
+  // read off approved stores' own product pages — insert-only, matched
+  // on material + vendor + date, same legacy shop; see
+  // src/pricecheck.js.
+  try {
+    const { addPriceCheckQuotes } = require('./pricecheck');
+    await addPriceCheckQuotes(store, legacy);
+  } catch (err) {
+    console.error('Price-check quotes failed (continuing):', err);
+  }
   return legacy;
 }
 
