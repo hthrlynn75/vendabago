@@ -165,6 +165,15 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Dec 8 data sync failed (continuing):', err);
   }
+  // Receipt prices for Olive Oil (pomace) and Castor Oil, found in the
+  // Dec 11 receipt dig — fill-in only where a material still has no
+  // cost, same legacy shop; see src/costfill.js.
+  try {
+    const { fillMissingMaterialCosts } = require('./costfill');
+    await fillMissingMaterialCosts(store, legacy);
+  } catch (err) {
+    console.error('Material cost fill failed (continuing):', err);
+  }
   // Heather's label files (uploaded Dec 11, 2026) — insert-only by name,
   // same legacy shop; see src/labelseed.js.
   try {

@@ -22,9 +22,10 @@
 // where the CSV rounds differently (the Space is the newer record).
 // Materials whose price was never found keep cost null so the app's
 // "no cost yet" flag names them; nothing is invented. Olive Oil (pomace)
-// and Castor Oil are among the unpriced — both sit in almost every soap
-// BOM, so until their Amazon receipt prices are entered, the soaps
-// honestly report "cost incomplete" naming them (see logic.js).
+// and Castor Oil are among the unpriced in this data — both sit in
+// almost every soap BOM. Their receipt prices were found in the Dec 11
+// dig and are filled in separately (fill-only, never overwriting) by
+// src/costfill.js; Lard's price is still Heather's to give.
 //
 // BOMs are stored under the standalone app's clean product titles
 // ("The GOAT", not the Space's "The GOAT Soap") so they match product
