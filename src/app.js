@@ -365,10 +365,17 @@ function createApp() {
     const d = await allData(req.store);
     const inOrders = new Set();
     for (const o of d.orders) for (const i of o.items || []) inOrders.add(i.title);
-    const known = new Set(d.products.map(p => p.title));
+    const known = new Set();
+    for (const p of d.products) {
+      known.add(p.title);
+      for (const a of p.aliases || []) known.add(a);
+    }
     const uncostedTitles = [...inOrders].filter(t => !known.has(t)).sort();
+    const costInfo = {};
+    for (const p of d.products) costInfo[p.id] = logic.derivedProductCost(p, d.recipes, d.materials);
     const edit = req.query.edit ? d.products.find(p => p.id === Number(req.query.edit)) : null;
-    res.send(views.productsPage({ shop: d.shop, products: d.products, uncostedTitles, edit }));
+    const addTitle = !edit && req.query.add ? String(req.query.add) : '';
+    res.send(views.productsPage({ shop: d.shop, products: d.products, uncostedTitles, edit, addTitle, costInfo }));
   }));
 
   app.post('/products', wrap(async (req, res) => {
@@ -679,7 +686,7 @@ function createApp() {
   app.get('/soap', wrap(async (req, res) => {
     const d = await allData(req.store);
     const edit = req.query.edit ? d.soapRecipes.find(r => r.id === Number(req.query.edit)) : null;
-    res.send(views.soapPage({ shop: d.shop, recipes: d.soapRecipes, edit }));
+    res.send(views.soapPage({ shop: d.shop, recipes: d.soapRecipes, boms: d.recipes, materials: d.materials, edit }));
   }));
 
   app.post('/soap', wrap(async (req, res) => {
@@ -870,7 +877,7 @@ function createApp() {
   app.post('/api/tillie', wrap(async (req, res) => {
     const d = await allData(req.store);
     const answer = tillie.ask(req.body.question || '', {
-      orders: d.orders, materials: d.materials, products: d.products,
+      orders: d.orders, materials: d.materials, products: d.products, recipes: d.recipes,
       invoices: d.invoices, purchaseOrders: d.purchaseOrders,
       assistantName: d.shop.assistant_name, shopName: d.shop.from_name || d.shop.name,
     });

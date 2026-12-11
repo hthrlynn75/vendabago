@@ -3,7 +3,7 @@
 // keys, no network calls: she reads the same numbers the seller sees.
 
 const { money, platformLabel, fmtDate } = require('./util');
-const { lowStock, openDemand } = require('./logic');
+const { lowStock, openDemand, effectiveCostCents } = require('./logic');
 
 function inDays(orders, days) {
   const cutoff = Date.now() - days * 24 * 3600 * 1000;
@@ -94,8 +94,12 @@ function ask(question, data) {
 
   if (/(product|price|cost)/.test(q)) {
     if (!products.length) return 'No product records saved yet — add products under Products & Pricing to track costs and tier prices.';
+    const recipes = data.recipes || [];
     return `${products.length} product record${products.length === 1 ? '' : 's'} saved. ` +
-      products.slice(0, 5).map(p => `${p.title}: retail ${money(p.retail_cents)}${p.cost_cents != null ? ', cost ' + money(p.cost_cents) : ', no cost saved'}`).join('; ') + '.';
+      products.slice(0, 5).map(p => {
+        const c = effectiveCostCents(p, recipes, materials);
+        return `${p.title}: retail ${money(p.retail_cents)}${c != null ? ', cost ' + money(c) : ', no cost saved'}`;
+      }).join('; ') + '.';
   }
 
   return `I can answer from your shop's own numbers: try "sales this month", "what's selling best", "what's low on stock", "how many orders to pack", "sales by channel", or "unpaid invoices".`;

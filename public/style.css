@@ -170,6 +170,38 @@ form.inline { display: inline; }
   .orders-table td:nth-child(3) { order: 7; color: var(--muted); font-size: .88rem; }
 }
 
+/* Recipes: grouped sections of cards, master bases first */
+.recipe-section { margin: 28px 0 4px; }
+.recipe-section h2 { margin-bottom: 2px; }
+.section-sub { color: var(--muted); margin: 0 0 10px; font-size: .92rem; }
+.recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 12px; }
+.recipe-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 9px;
+}
+.recipe-card h3 { margin: 0; font-size: 1.08rem; }
+.recipe-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.recipe-stats {
+  display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: .9rem;
+  background: var(--surface-2); border-radius: 9px; padding: 8px 10px;
+}
+.oil-list { list-style: none; margin: 0; padding: 0; font-size: .93rem; }
+.oil-list li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dashed var(--border); }
+.oil-list li:last-child { border-bottom: none; }
+.oil-list .oz { white-space: nowrap; font-weight: 700; }
+.recipe-notes { font-size: .88rem; color: var(--muted); margin: 0; }
+.recipe-actions { margin-top: auto; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: .9rem; padding-top: 4px; }
+
+/* Products: "seen in orders" titles, one per line with its own Add link */
+.uncosted-list { list-style: none; margin: 8px 0; padding: 0; }
+.uncosted-list li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 5px 0; border-bottom: 1px dashed var(--border);
+}
+.uncosted-list li:last-child { border-bottom: none; }
+.uncosted-list .btn { flex-shrink: 0; }
+
 /* Print (packing slips, invoices) */
 .print-sheet { background: #fff; color: #222; max-width: 720px; margin: 0 auto; padding: 36px 40px; border-radius: 6px; box-shadow: var(--shadow); }
 .print-sheet h1 { color: #222; }

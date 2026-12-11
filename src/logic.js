@@ -9,20 +9,102 @@ function orderInRange(order, from, to) {
   return true;
 }
 
+// --- Product costing: one derivation path ---
+//
+// A product's cost comes from its recipe (bill of materials): each BOM line's
+// amount x that material's stored cost. This is the ONLY place that math
+// lives — pages and reports all read costs through here, recomputed from the
+// current data on every read, so a material price change flows through on
+// its own. A line whose material has no cost makes the product's cost
+// PARTIAL: the missing materials are named, the partial sum is labelled as
+// such, and reports treat the product as uncosted — a partial cost is never
+// silently used as if it were the whole cost, and nothing is ever filled in
+// with an invented number. Products with no recipe fall back to a cost saved
+// on the product record itself (for things that are not made from a recipe).
+
+function nameKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+
+// Two names belong together when one clearly contains the other
+// ("Grease Beast" / "Grease Beast — Double Batch"). Anything weaker — a
+// shared word or two — is not a match.
+function namesClearlyMatch(a, b) {
+  const ka = nameKey(a), kb = nameKey(b);
+  return ka.length >= 4 && kb.length >= 4 && (ka.includes(kb) || kb.includes(ka));
+}
+
+// A product's BOM: exact product_title match first, then the clear
+// containment match. Anything weaker stays unmatched.
+function findBomForProduct(recipes, productTitle) {
+  const exact = (recipes || []).find(r => r.product_title === productTitle);
+  if (exact) return exact;
+  return (recipes || []).find(r => namesClearlyMatch(r.product_title, productTitle)) || null;
+}
+
+function bomCost(bom, materials) {
+  const byId = new Map((materials || []).map(m => [m.id, m]));
+  let cost = 0;
+  const missing = [];
+  for (const line of bom.lines || []) {
+    const m = byId.get(line.material_id);
+    if (!m) { missing.push('(deleted material)'); continue; }
+    if (m.cost_per_unit_cents === null || m.cost_per_unit_cents === undefined) { missing.push(m.name); continue; }
+    cost += Number(line.amount || 0) * Number(m.cost_per_unit_cents);
+  }
+  return { cost_cents: Math.round(cost), missing, complete: missing.length === 0 };
+}
+
+// status: 'complete' (recipe fully priced), 'partial' (recipe exists, some
+// ingredient prices missing), 'none' (no recipe with lines — use the
+// product record's own saved cost, if any).
+function derivedProductCost(product, recipes, materials) {
+  const bom = findBomForProduct(recipes, product.title);
+  if (!bom || !(bom.lines || []).length) return { status: 'none', cost_cents: null, missing: [], bom: null };
+  const { cost_cents, missing, complete } = bomCost(bom, materials);
+  return { status: complete ? 'complete' : 'partial', cost_cents, missing, bom };
+}
+
+// The cost the rest of the app should use for a product. One path: if the
+// product has a recipe, the recipe governs — fully priced means the derived
+// cost, partially priced means NO usable cost yet (never the partial sum,
+// never a stale hand-typed number fighting the recipe). Only products with
+// no recipe at all use the cost saved on the record itself.
+function effectiveCostCents(product, recipes, materials) {
+  const d = derivedProductCost(product, recipes, materials);
+  if (d.status === 'complete') return d.cost_cents;
+  if (d.status === 'partial') return null;
+  return (product.cost_cents === null || product.cost_cents === undefined) ? null : Number(product.cost_cents);
+}
+
+// Order item titles (long marketplace listing titles) resolve to a product
+// record by its exact title or by one of its saved aliases.
+function titleResolver(products) {
+  const map = new Map();
+  for (const p of products || []) {
+    map.set(p.title, p.title);
+    for (const a of p.aliases || []) map.set(a, p.title);
+  }
+  return map;
+}
+
 // Sales + profit report. Gross profit only counts order lines whose product
 // title matches a saved product record WITH a cost; everything else is
 // reported as uncosted so the profit figure is labelled partial, never faked.
-function buildReport({ orders, products, platformCosts }, { from, to, platform, state, product }) {
+function buildReport({ orders, products, platformCosts, recipes = [], materials = [] }, { from, to, platform, state, product }) {
+  const resolve = titleResolver(products);
   const costByTitle = new Map();
   for (const p of products) {
-    if (p.cost_cents !== null && p.cost_cents !== undefined) costByTitle.set(p.title, p.cost_cents);
+    const eff = effectiveCostCents(p, recipes, materials);
+    if (eff !== null) {
+      costByTitle.set(p.title, eff);
+      for (const a of p.aliases || []) costByTitle.set(a, eff);
+    }
   }
   const filtered = orders.filter(o =>
     o.status !== 'cancelled' &&
     orderInRange(o, from, to) &&
     (!platform || o.platform === platform) &&
     (!state || String(o.ship_state || '').toUpperCase() === state.toUpperCase()) &&
-    (!product || (o.items || []).some(i => i.title === product)));
+    (!product || (o.items || []).some(i => (resolve.get(i.title) || i.title) === product)));
 
   let revenue = 0, units = 0, grossProfit = 0, costedRevenue = 0, uncostedLines = 0;
   const byPlatform = new Map(), byState = new Map(), byRegion = new Map(), byDay = new Map();
@@ -246,4 +328,5 @@ function openDemand(orders) {
 module.exports = {
   buildReport, planRequirements, planProduction, estimateShipping, lowStock, openDemand,
   lotPrefix, nextLotCode, lotStatus, planLotAllocation,
+  nameKey, namesClearlyMatch, findBomForProduct, bomCost, derivedProductCost, effectiveCostCents, titleResolver,
 };

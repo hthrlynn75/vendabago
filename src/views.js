@@ -2,9 +2,9 @@
 
 const {
   money, esc, PLATFORMS, platformLabel, sourceLabel, ORDER_STATUSES,
-  TIERS, fmtDate, fmtDateShort, todayISO,
+  TIERS, fmtDate, fmtDateShort, todayISO, soapCalc,
 } = require('./util');
-const { lotStatus } = require('./logic');
+const { lotStatus, namesClearlyMatch } = require('./logic');
 const { ICONS, iconSvg } = require('./icons');
 
 // Third element: paid-tier feature (hidden from Free shops, whose plan is
@@ -18,7 +18,7 @@ const NAV = [
   ['/lots', 'Lots', true],
   ['/invoices', 'Invoices'],
   ['/purchase-orders', 'Purchase Orders'],
-  ['/soap', 'Soap Library', true],
+  ['/soap', 'Recipes', true],
   ['/reports', 'Reports', true],
   ['/settings', 'Settings'],
 ];
@@ -301,11 +301,21 @@ function tierCells(p) {
   return TIERS.map(t => `<td class="num">${p[t.key + '_cents'] != null ? money(p[t.key + '_cents']) : '—'}</td>`).join('');
 }
 
-function productsPage({ shop, products, uncostedTitles, edit }) {
+function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo = {} }) {
+  const costCell = p => {
+    const info = costInfo[p.id];
+    if (info && info.status === 'complete') {
+      return `${money(info.cost_cents)}<br><span class="badge green">from recipe</span>`;
+    }
+    if (info && info.status === 'partial') {
+      return `<span class="badge gold">cost incomplete</span><br><span class="small">${money(info.cost_cents)} so far — no price yet for: ${info.missing.map(esc).join(', ')}</span>`;
+    }
+    return p.cost_cents != null ? money(p.cost_cents) : '<span class="muted">not saved</span>';
+  };
   const rows = products.map(p => `
     <tr>
       <td>${esc(p.title)}</td>
-      <td class="num">${p.cost_cents != null ? money(p.cost_cents) : '<span class="muted">not saved</span>'}</td>
+      <td class="num">${costCell(p)}</td>
       <td class="num">${money(p.retail_cents)}</td>
       ${tierCells(p)}
       <td class="num">${p.weight_oz != null ? p.weight_oz + ' oz' : '—'}</td>
@@ -317,25 +327,28 @@ function productsPage({ shop, products, uncostedTitles, edit }) {
   const val = (k, dflt = '') => (e[k] != null ? e[k] : dflt);
   const dollars = (c) => (c != null ? (Number(c) / 100).toFixed(2) : '');
   const uncosted = uncostedTitles.length ? `
-    <div class="notice"><strong>Seen in orders, no product record yet:</strong> ${uncostedTitles.map(t => esc(t)).join(' · ')}<br>
-    <span class="small">Add a record below with the exact title to start tracking its cost and profit.</span></div>` : '';
+    <div class="notice"><strong>Seen in orders, no product record yet:</strong>
+    <ul class="uncosted-list">
+      ${uncostedTitles.map(t => `<li><span>${esc(t)}</span><a class="btn small secondary" href="/products?add=${encodeURIComponent(t)}#product-form">Add</a></li>`).join('')}
+    </ul>
+    <span class="small">Add a record with the exact title to start tracking its cost and profit — “Add” fills the title in for you below.</span></div>` : '';
   const body = `
   <h1>Products &amp; Pricing</h1>
   ${uncosted}
   <table><tr><th>Product</th><th class="num">Cost</th><th class="num">Retail</th>${TIERS.map(t => `<th class="num">${t.label}</th>`).join('')}<th class="num">Weight</th><th class="num">Stock</th><th></th></tr>
   ${rows || '<tr><td colspan="10">No product records yet.</td></tr>'}</table>
-  <div class="panel">
+  <div class="panel" id="product-form">
     <h2 style="margin-top:0">${edit ? 'Edit product' : 'Add a product'}</h2>
     <form method="post" action="/products">
       <input type="hidden" name="id" value="${val('id')}">
-      <label>Title (exact — this is how orders match)</label><input name="title" required value="${esc(val('title'))}">
+      <label>Title (exact — this is how orders match)</label><input name="title" id="product-title" required value="${esc(edit ? val('title') : (addTitle || ''))}">
       <div class="grid">
         <div><label>Cost / COGS ($)</label><input name="cost" type="number" step="0.01" min="0" value="${dollars(e.cost_cents)}" placeholder="Leave blank if unknown"></div>
         <div><label>Retail / website price ($)</label><input name="retail" type="number" step="0.01" min="0" value="${dollars(e.retail_cents)}"></div>
         <div><label>Weight (oz)</label><input name="weight_oz" type="number" step="0.1" min="0" value="${val('weight_oz')}"></div>
         <div><label>Finished stock on hand</label><input name="stock_on_hand" type="number" step="1" value="${val('stock_on_hand', 0)}"></div>
       </div>
-      <p class="small muted">Leave the tier prices blank and they fill in from your price-break settings (Settings → Pricing). Fill any in to override.</p>
+      <p class="small muted">If a product has a recipe (under Inventory / MRP), its cost is worked out from the recipe's ingredients and current material prices, and updates itself — a cost typed here is only used for products with no recipe. Leave the tier prices blank and they fill in from your price-break settings (Settings → Pricing). Fill any in to override.</p>
       <div class="grid">
         ${TIERS.map(t => `<div><label>${t.label} ($)</label><input name="${t.key}" type="number" step="0.01" min="0" value="${dollars(e[t.key + '_cents'])}"></div>`).join('')}
       </div>
@@ -404,7 +417,7 @@ function inventoryPage({ shop, materials, products, recipes, demand, low, planRe
       <td>${esc(m.name)}${m.lot_number ? `<br><span class="small muted">Supplier lot ${esc(m.lot_number)}</span>` : ''}${m.notes ? `<br><span class="small muted">${esc(m.notes)}</span>` : ''}</td>
       <td class="num">${m.stock_on_hand} ${esc(m.unit)}</td>
       <td class="num">${m.reorder_point}</td>
-      <td class="num">${m.cost_per_unit_cents != null ? money(m.cost_per_unit_cents) + ' / ' + esc(m.unit) : '—'}</td>
+      <td class="num">${m.cost_per_unit_cents != null ? money(m.cost_per_unit_cents) + ' / ' + esc(m.unit) : '<span class="badge gold">no cost yet</span>'}</td>
       <td>
         <form class="inline" method="post" action="/inventory/materials/${m.id}/adjust">
           <input name="delta" type="number" step="any" style="width:80px" placeholder="+/-">
@@ -672,34 +685,123 @@ function purchaseOrdersPage({ shop, purchaseOrders, edit }) {
   return layout({ title: 'Purchase Orders', active: '/purchase-orders', shop, body });
 }
 
-// ---- Soap library ----
+// ---- Recipes: soap library + bills of materials ----
+//
+// One home for recipes. Soap recipes are grouped by kind — master bases
+// first, then hot process, cold process, and everything else — and the
+// per-product bills of materials sit underneath, cross-linked to a soap
+// recipe where the names clearly belong together. Grouping uses only what
+// is stored: the recipe's name (master bases and dish soap say so) and its
+// method field. Nothing is reclassified on a guess.
 
-function soapPage({ shop, recipes, edit }) {
-  const rows = recipes.map(r => {
-    const total = (r.oils || []).reduce((s, o) => s + Number(o.ounces || 0), 0);
-    return `<tr><td><strong>${esc(r.name)}</strong>${r.method === 'cold_process' && /template/i.test(r.name) ? ' <span class="badge gold">starter template</span>' : ''}<br>
-      <span class="small muted">${r.method === 'hot_process' ? 'Hot process' : 'Cold process'} · Superfat ${r.superfat_pct}% · Water ${r.water_pct_of_oils}% of oils${r.fragrance ? ' · ' + esc(r.fragrance) : ''}</span>
-      ${r.notes ? `<br><span class="small">${esc(r.notes)}</span>` : ''}</td>
-      <td>${(r.oils || []).map(o => `${esc(o.name)} — ${o.ounces} oz`).join('<br>')}</td>
-      <td class="num">${total} oz</td><td class="num" data-lye="${r.id}"></td><td class="num" data-water="${r.id}"></td>
-      <td><a href="/soap?edit=${r.id}">Edit</a>
-      <form class="inline" method="post" action="/soap/${r.id}/delete" onsubmit="return confirm('Delete this recipe?')"><button class="small secondary" type="submit">Delete</button></form></td></tr>`;
+function recipeGroup(r) {
+  const name = String(r.name || '').toLowerCase();
+  if (/master|base|big lather/.test(name)) return 'master';
+  if (/dish/.test(name)) return 'other';
+  if (r.method === 'hot_process') return 'hot';
+  if (r.method === 'cold_process') return 'cold';
+  return 'other';
+}
+
+const RECIPE_GROUPS = [
+  ['master', 'Master Bases', 'The bases your bars are built on.'],
+  ['hot', 'Hot Process', 'Cooked in the pot.'],
+  ['cold', 'Cold Process', 'Poured, then cured the slow way.'],
+  ['other', 'Other', 'Not a bar-soap batch — dish soap and the like.'],
+];
+
+function nameKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+function anchorKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
+// A bill of materials belongs to a soap recipe when the names clearly
+// match (the shared rule in logic.js). Anything weaker stays unlinked.
+function bomRecipeMatch(bom, recipes) {
+  return recipes.find(r => namesClearlyMatch(r.name, bom.product_title)) || null;
+}
+
+function soapPage({ shop, recipes, boms = [], materials = [], edit }) {
+  const sorted = [...recipes].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const bomForRecipe = new Map();
+  for (const bom of boms) {
+    const match = bomRecipeMatch(bom, sorted);
+    if (match && !bomForRecipe.has(match.id)) bomForRecipe.set(match.id, bom);
+  }
+  const recipeCard = r => {
+    const calc = soapCalc(r.oils || [], r.superfat_pct, r.water_pct_of_oils);
+    const total = calc.total_oils_oz;
+    const badges = [
+      r.method === 'hot_process' ? '<span class="badge orange">Hot process</span>'
+        : r.method === 'cold_process' ? '<span class="badge green">Cold process</span>' : '',
+      recipeGroup(r) === 'master' ? '<span class="badge gold">Master base</span>' : '',
+      /template/i.test(r.name || '') ? '<span class="badge gold">Starter template</span>' : '',
+    ].filter(Boolean).join(' ');
+    const bom = bomForRecipe.get(r.id);
+    return `
+    <div class="recipe-card" id="recipe-${r.id}">
+      <h3>${esc(r.name)}</h3>
+      ${badges ? `<div class="recipe-badges">${badges}</div>` : ''}
+      <div class="recipe-stats">
+        <span>Oils <strong>${total} oz</strong></span>
+        <span>NaOH <strong>${calc.lye_naoh_oz} oz</strong></span>
+        <span>Water <strong>${calc.water_oz} oz</strong></span>
+        <span>Superfat <strong>${r.superfat_pct}%</strong></span>
+        <span>Water <strong>${r.water_pct_of_oils}%</strong> of oils</span>
+        ${r.fragrance ? `<span>Fragrance <strong>${esc(r.fragrance)}</strong></span>` : ''}
+      </div>
+      <ul class="oil-list">
+        ${(r.oils || []).map(o => `<li><span>${esc(o.name)}</span><span class="oz">${o.ounces} oz${total ? ` · ${Math.round(Number(o.ounces || 0) / total * 100)}%` : ''}</span></li>`).join('')}
+      </ul>
+      ${r.notes ? `<p class="recipe-notes">${esc(r.notes)}</p>` : ''}
+      <div class="recipe-actions">
+        ${bom ? `<a href="#bom-${anchorKey(bom.product_title)}">Per-unit recipe for ${esc(bom.product_title)} ↓</a>` : ''}
+        <a href="/soap?edit=${r.id}">Edit</a>
+        <form class="inline" method="post" action="/soap/${r.id}/delete" onsubmit="return confirm('Delete this recipe?')"><button class="small secondary" type="submit">Delete</button></form>
+      </div>
+    </div>`;
+  };
+  const sections = RECIPE_GROUPS.map(([key, label, sub]) => {
+    const inGroup = sorted.filter(r => recipeGroup(r) === key);
+    if (!inGroup.length) return '';
+    return `
+  <section class="recipe-section">
+    <h2>${label} <span class="muted small">(${inGroup.length})</span></h2>
+    <p class="section-sub">${sub}</p>
+    <div class="recipe-grid">${inGroup.map(recipeCard).join('')}</div>
+  </section>`;
   }).join('');
+  const bomCards = [...boms]
+    .sort((a, b) => String(a.product_title).localeCompare(String(b.product_title)))
+    .map(bom => {
+      const match = bomRecipeMatch(bom, sorted);
+      return `
+    <div class="recipe-card" id="bom-${anchorKey(bom.product_title)}">
+      <h3>${esc(bom.product_title)}</h3>
+      <p class="section-sub" style="margin:0">Uses per unit made</p>
+      <ul class="oil-list">
+        ${(bom.lines || []).map(l => {
+          const m = materials.find(x => x.id === l.material_id);
+          return `<li><span>${m ? esc(m.name) : '(deleted material)'}</span><span class="oz">${l.amount}${m ? ' ' + esc(m.unit) : ''}</span></li>`;
+        }).join('') || '<li><span class="muted">No lines saved</span></li>'}
+      </ul>
+      <div class="recipe-actions">
+        ${match ? `<a href="#recipe-${match.id}">Full batch recipe: ${esc(match.name)} ↑</a>` : ''}
+        <a href="/inventory?edit_recipe=${encodeURIComponent(bom.product_title)}">Edit or run production</a>
+      </div>
+    </div>`;
+    }).join('');
+  const bomSection = boms.length ? `
+  <section class="recipe-section">
+    <h2>What Each Product Uses <span class="muted small">(${boms.length})</span></h2>
+    <p class="section-sub">The per-unit bill of materials for each product — the same recipes the planner and production runs work from in Inventory / MRP.</p>
+    <div class="recipe-grid">${bomCards}</div>
+  </section>` : '';
   const e = edit || {};
   const oilLines = (e.oils || []).map(o => `${o.name} | ${o.ounces} | ${o.sap_naoh}`).join('\n');
-  const calcScript = recipes.map(r => `
-    (function(){var oils=${JSON.stringify(r.oils || [])};
-      var raw=oils.reduce(function(s,o){return s+o.ounces*o.sap_naoh;},0);
-      var lye=raw*(1-(${Number(r.superfat_pct || 0)})/100);
-      var total=oils.reduce(function(s,o){return s+o.ounces;},0);
-      var water=total*(${Number(r.water_pct_of_oils || 0)}/100);
-      document.querySelector('[data-lye="${r.id}"]').textContent=lye.toFixed(2)+' oz';
-      document.querySelector('[data-water="${r.id}"]').textContent=water.toFixed(2)+' oz';})();`).join('\n');
   const body = `
-  <h1>Soap Library</h1>
-  <p class="muted">Your recipes with the lye and water worked out. Always double-check lye against your own calculator before a production batch — and keep hot process and cold process workflows separate.</p>
-  <table><tr><th>Recipe</th><th>Oils</th><th class="num">Total oils</th><th class="num">NaOH</th><th class="num">Water</th><th></th></tr>
-  ${rows || '<tr><td colspan="6">No recipes saved.</td></tr>'}</table>
+  <h1>Recipes</h1>
+  <p class="muted">Your soap recipes with the lye and water worked out, and what each finished product uses — all in one place. Always double-check lye against your own calculator before a production batch, and keep hot process and cold process workflows separate.</p>
+  ${sections || '<div class="panel">No recipes saved yet. Add your first one below.</div>'}
+  ${bomSection}
   <div class="panel">
     <h2 style="margin-top:0">${edit ? 'Edit recipe' : 'Add a recipe'}</h2>
     <form method="post" action="/soap">
@@ -720,7 +822,6 @@ function soapPage({ shop, recipes, edit }) {
     </form>
   </div>
   <script>
-  ${calcScript}
   var form=document.querySelector('form[action="/soap"]');
   function liveCalc(){
     var text=form.querySelector('[name="oils_text"]').value.split('\\n');
@@ -733,7 +834,7 @@ function soapPage({ shop, recipes, edit }) {
   }
   form.addEventListener('input',liveCalc); liveCalc();
   </script>`;
-  return layout({ title: 'Soap Library', active: '/soap', shop, body });
+  return layout({ title: 'Recipes', active: '/soap', shop, body });
 }
 
 // ---- Reports ----

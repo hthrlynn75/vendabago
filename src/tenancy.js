@@ -149,6 +149,14 @@ async function migrateTenancy(store) {
       }
     }
   }
+  // Heather's product catalog (Dec 8 stock count) — inserts only records
+  // that are missing, only for this legacy shop; see src/catalog.js.
+  try {
+    const { backfillLegacyCatalog } = require('./catalog');
+    await backfillLegacyCatalog(store, legacy);
+  } catch (err) {
+    console.error('Catalog backfill failed (continuing):', err);
+  }
   return legacy;
 }
 
