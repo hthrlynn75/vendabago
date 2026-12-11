@@ -44,8 +44,11 @@
 // The three Concept-to-Launch docs (Blackhole Sun, Honey Hush, Year of
 // the Goat) and the Master Product Tracker turned out to be blank
 // templates — no formula amounts or costs filled in anywhere — so they
-// added nothing, and Blackhole Sun's charcoal + zeolite amounts remain
-// unstated in every source. The Whipped Shea Body Butter sheet has full
+// added nothing, and Blackhole Sun's charcoal + zeolite amounts were
+// unstated in every source at sync time. Heather dictated them later on
+// Dec 11 (per 5 lb mold batch: zeolite 1 Tbs mixed with the fragrance,
+// activated charcoal almost 2 Tbs); they are recorded at batch level by
+// src/additives.js, not as per-bar lines here. The Whipped Shea Body Butter sheet has full
 // amounts but is not imported: the soap library's data model is
 // soap-only (oils + lye calculation) and a body butter is not a soap.
 
@@ -198,7 +201,10 @@ const SOAP_RECIPES = [
 // Lines are [material name, amount per unit] in the app's material units
 // (oz for all of these). Blackhole Sun also uses activated charcoal +
 // zeolite, but their amounts were never given — those lines are NOT
-// added (nothing invented); the gap is Heather's to dictate.
+// added (nothing invented); the gap is Heather's to dictate. (She
+// dictated them on Dec 11 at batch level — per 5 lb mold batch — and
+// src/additives.js records them on the BOM's notes; per-bar lines still
+// wait on the batch's bar count, so they are not added here either.)
 
 const HP_LINES = tallow => [
   [tallow, 1], ['Olive Oil (pomace)', 1], ['Coconut Oil', 0.8], ['Castor Oil', 0.4],

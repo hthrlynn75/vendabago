@@ -174,6 +174,16 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Material cost fill failed (continuing):', err);
   }
+  // Blackhole Sun additives (Heather's Dec 11, 2026 dictation): the two
+  // materials exist uncosted, and the batch-level amounts (zeolite 1 Tbs
+  // mixed with the fragrance, charcoal almost 2 Tbs, per 5 lb mold
+  // batch) sit on the Blackhole Sun BOM's notes; see src/additives.js.
+  try {
+    const { applyBlackholeSunAdditives } = require('./additives');
+    await applyBlackholeSunAdditives(store, legacy);
+  } catch (err) {
+    console.error('Blackhole Sun additives failed (continuing):', err);
+  }
   // Heather's label files (uploaded Dec 11, 2026) — insert-only by name,
   // same legacy shop; see src/labelseed.js.
   try {

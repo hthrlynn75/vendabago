@@ -852,6 +852,7 @@ function soapPage({ shop, recipes, boms = [], materials = [], edit }) {
           return `<li><span>${m ? esc(m.name) : '(deleted material)'}</span><span class="oz">${l.amount}${m ? ' ' + esc(m.unit) : ''}</span></li>`;
         }).join('') || '<li><span class="muted">No lines saved</span></li>'}
       </ul>
+      ${bom.notes ? `<p class="recipe-notes">${esc(bom.notes)}</p>` : ''}
       <div class="recipe-actions">
         ${match ? `<a href="#recipe-${match.id}">Full batch recipe: ${esc(match.name)} ↑</a>` : ''}
         <a href="/inventory?edit_recipe=${encodeURIComponent(bom.product_title)}">Edit or run production</a>
