@@ -165,6 +165,14 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Dec 8 data sync failed (continuing):', err);
   }
+  // Heather's label files (uploaded Dec 11, 2026) — insert-only by name,
+  // same legacy shop; see src/labelseed.js.
+  try {
+    const { seedLegacyLabels } = require('./labelseed');
+    await seedLegacyLabels(store, legacy);
+  } catch (err) {
+    console.error('Label seed failed (continuing):', err);
+  }
   return legacy;
 }
 

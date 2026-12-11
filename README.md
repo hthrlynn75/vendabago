@@ -6,7 +6,9 @@ with packing slips, shipping estimates from your own rate cards, sales and
 profit reports, a pricing calculator with customer tiers, MRP inventory,
 invoices, purchase orders, a soap recipe library, a label library (upload
 label artwork — PNG, JPG, WebP or PDF up to 10 MB — stored in the database
-and browsed as a tile grid, each label optionally linked to a product),
+and browsed as a tile grid, each label optionally linked to a product;
+the owner's shop is seeded with her own label files, PDFs carrying a
+rendered first-page preview so their tiles show the real artwork),
 and Tillie, the shop assistant who answers from your own numbers.
 
 This is the standalone version of Vendabago, packaged to deploy on

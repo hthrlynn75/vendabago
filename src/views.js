@@ -592,7 +592,9 @@ function labelsPage({ shop, labels, products, edit, error }) {
       `<option value="${p.id}" ${Number(sel) === p.id ? 'selected' : ''}>${esc(p.title)}</option>`)).join('');
   const tiles = (labels || []).map(l => {
     const thumb = l.content_type === 'application/pdf'
-      ? `<span class="label-pdf"><span class="label-pdf-mark">PDF</span><span class="small muted">${esc(l.original_filename || '')}</span></span>`
+      ? (l.preview_file_doc_id
+        ? `<img class="pdf-preview" src="/labels/${l.id}/preview" alt="${esc(l.name)}" loading="lazy">`
+        : `<span class="label-pdf"><span class="label-pdf-mark">PDF</span><span class="small muted">${esc(l.original_filename || '')}</span></span>`)
       : `<img src="/labels/${l.id}/file" alt="${esc(l.name)}" loading="lazy">`;
     return `
     <div class="label-tile">

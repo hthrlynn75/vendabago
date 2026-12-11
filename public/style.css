@@ -210,6 +210,7 @@ form.inline { display: inline; }
 }
 .label-thumb { display: block; background: var(--surface-2); text-decoration: none; }
 .label-thumb img { display: block; width: 100%; height: 170px; object-fit: contain; background: #fff; }
+.label-thumb img.pdf-preview { background: #fff; border-bottom: 1px solid var(--border); }
 .label-pdf { height: 170px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; text-align: center; }
 .label-pdf-mark {
   font-family: "Righteous", sans-serif; font-size: 1.9rem; color: var(--danger);

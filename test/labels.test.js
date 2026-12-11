@@ -80,7 +80,10 @@ test('labels page loads for the owner shop and shows the upload form', async () 
   assert.match(html, /<h1>Labels<\/h1>/);
   assert.match(html, /enctype="multipart\/form-data"/);
   assert.match(html, /up to 10 MB/);
-  assert.match(html, /No labels yet/);
+  // The legacy shop arrives pre-seeded with Heather's own label files
+  // (see test/labelseed.test.js), Ivory Moon under its corrected name.
+  assert.match(html, /Ivory Moon — Avery 22890 Label \(8-up\)/);
+  assert.match(html, /Sunny Side Up — Solid Dish Soap Label/);
 });
 
 test('image upload lands as a tile showing the real artwork', async () => {
@@ -92,9 +95,10 @@ test('image upload lands as a tile showing the real artwork', async () => {
   const res = await req('GET', '/labels', { cookie: legacyCookie });
   const html = await res.text();
   assert.match(html, /GOAT Front Label/);
-  const m = html.match(/<img src="\/labels\/(\d+)\/file"/);
-  assert.ok(m, 'tile img points at the file route');
-  labelAId = Number(m[1]);
+  const mine = (await store.list('labels')).find(l => l.name === 'GOAT Front Label');
+  assert.ok(mine, 'uploaded label stored');
+  labelAId = mine.id;
+  assert.ok(html.includes(`<img src="/labels/${labelAId}/file"`), 'tile img points at the file route');
 });
 
 test('file route serves the exact bytes with the right content type', async () => {
@@ -134,12 +138,28 @@ test('PDF upload gets a placeholder tile and serves as application/pdf', async (
   const html = await (await req('GET', '/labels', { cookie: legacyCookie })).text();
   assert.match(html, /Candle Label PDF/);
   assert.match(html, /label-pdf-mark/);
-  const m = html.match(/href="\/labels\/(\d+)\/file"[^>]*><span class="label-pdf"/);
-  assert.ok(m, 'pdf tile links to its file route');
-  pdfId = Number(m[1]);
+  const minePdf = (await store.list('labels')).find(l => l.name === 'Candle Label PDF');
+  assert.ok(minePdf, 'uploaded pdf stored');
+  pdfId = minePdf.id;
+  assert.ok(html.includes(`href="/labels/${pdfId}/file"`), 'pdf tile links to its file route');
   const res = await req('GET', `/labels/${pdfId}/file`, { cookie: legacyCookie });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'application/pdf');
+});
+
+test('seeded PDF labels serve a real first-page preview for their tiles', async () => {
+  const ivory = (await store.list('labels')).find(l => l.name.startsWith('Ivory Moon —'));
+  assert.ok(ivory && ivory.preview_file_doc_id, 'seeded Ivory Moon label carries a preview');
+  const html = await (await req('GET', '/labels', { cookie: legacyCookie })).text();
+  assert.ok(html.includes(`<img class="pdf-preview" src="/labels/${ivory.id}/preview"`), 'tile uses the preview image');
+  const res = await req('GET', `/labels/${ivory.id}/preview`, { cookie: legacyCookie });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(buf.subarray(0, 4).toString('hex'), '89504e47');
+  // An uploaded PDF has no preview — its route 404s and its tile stays the placeholder.
+  const none = await req('GET', `/labels/${pdfId}/preview`, { cookie: legacyCookie });
+  assert.equal(none.status, 404);
 });
 
 test('rename + note + unlink through the edit form', async () => {
@@ -227,6 +247,6 @@ test('delete removes the label and its file', async () => {
   assert.equal(gone.status, 404);
   const allFiles = await store.list('label_files');
   const labels = await store.list('labels');
-  const liveFileIds = new Set(labels.map(l => l.file_doc_id));
+  const liveFileIds = new Set(labels.flatMap(l => [l.file_doc_id, l.preview_file_doc_id].filter(Boolean)));
   assert.ok(allFiles.every(f => liveFileIds.has(f.id)), 'no orphaned file docs left behind');
 });

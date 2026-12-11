@@ -681,6 +681,20 @@ function createApp() {
     return res.send(buf);
   }));
 
+  // First-page preview image for a PDF label (seeded labels carry one, so
+  // their tiles show the real artwork; uploaded PDFs have none and keep
+  // the placeholder tile).
+  app.get('/labels/:id/preview', wrap(async (req, res) => {
+    const label = await req.store.get('labels', req.params.id);
+    if (!label || !label.preview_file_doc_id) return res.status(404).send('No preview for this label');
+    const fileDoc = await req.store.get('label_files', label.preview_file_doc_id);
+    if (!fileDoc || !fileDoc.data_base64) return res.status(404).send('No preview for this label');
+    const buf = Buffer.from(fileDoc.data_base64, 'base64');
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  }));
+
   app.post('/labels/:id/update', wrap(async (req, res) => {
     const label = await req.store.get('labels', req.params.id);
     if (!label) return res.status(404).send('Label not found');
@@ -702,6 +716,7 @@ function createApp() {
     const label = await req.store.get('labels', req.params.id);
     if (label) {
       if (label.file_doc_id) await req.store.remove('label_files', label.file_doc_id);
+      if (label.preview_file_doc_id) await req.store.remove('label_files', label.preview_file_doc_id);
       await req.store.remove('labels', label.id);
     }
     return res.redirect('/labels');
