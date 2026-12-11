@@ -14,15 +14,18 @@
 //
 // `aliases` are the raw marketplace listing titles her orders actually
 // carry, so order lines match the clean product record (matching itself
-// lives in logic.titleResolver). Two order titles are deliberately NOT
-// aliased: "Botanical Handmade Soap Bar, Small Batch Artisan Soap,
-// Blackhole Sun by Mystic Goat Farms" (left for Heather to confirm) and
-// "Krampusnaucht Wrapping Paper" (a Printify product with no record here).
+// lives in logic.titleResolver). One order title is deliberately NOT
+// aliased: "Krampusnaucht Wrapping Paper" (a Printify product with no
+// record here). The Blackhole Sun TikTok title below was confirmed by
+// Heather on Dec 11, 2026 — TikTok renamed the listing on its side.
 //
 // The backfill runs inside the tenancy migration for the legacy shop only:
-// it inserts records whose clean title is missing and never touches a
-// record that already exists, so it is idempotent across redeploys and
-// never overwrites anything Heather adds or edits by hand.
+// it inserts records whose clean title is missing, so it is idempotent
+// across redeploys and never overwrites anything Heather adds or edits by
+// hand. The one exception: for a record that already exists, the backfill
+// merges in any catalog aliases the record is missing (aliases confirmed
+// after the record was created). The merge only ever ADDS an alias — it
+// never removes one, never duplicates one, and changes no other field.
 
 const fs = require('fs');
 const path = require('path');
@@ -42,7 +45,10 @@ const CATALOG = [
   },
   { title: 'Grease Beast', stock: 12, retail_cents: SOAP },
   { title: 'Honey Hush', stock: 3, retail_cents: SOAP },
-  { title: 'Blackhole Sun', stock: 12, retail_cents: SOAP },
+  {
+    title: 'Blackhole Sun', stock: 12, retail_cents: SOAP,
+    aliases: ['Botanical Handmade Soap Bar, Small Batch Artisan Soap, Blackhole Sun by Mystic Goat Farms'],
+  },
   { title: 'The Naughty List', stock: 3, retail_cents: SOAP },
   { title: 'Old Soul Sandalwood', stock: 1, retail_cents: SOAP },
   { title: 'Moonlit Lavender', stock: 8, retail_cents: SOAP },
@@ -103,15 +109,15 @@ function seedPricing() {
 }
 
 async function backfillLegacyCatalog(store, legacyShop) {
-  if (!legacyShop || !legacyShop.id) return { inserted: 0 };
+  if (!legacyShop || !legacyShop.id) return { inserted: 0, aliasesAdded: 0 };
   const mine = (await store.list('products')).filter(p => p.shop_id === legacyShop.id);
-  const have = new Set(mine.map(p => String(p.title || '').trim().toLowerCase()));
+  const byTitle = new Map(mine.map(p => [String(p.title || '').trim().toLowerCase(), p]));
   const pricing = (await store.getMeta('pricing:' + legacyShop.id)) || seedPricing();
   let inserted = 0;
   for (const entry of CATALOG) {
-    if (have.has(entry.title.trim().toLowerCase())) continue;
+    if (byTitle.has(entry.title.trim().toLowerCase())) continue;
     const tiers = tierPrices(entry.retail_cents, pricing);
-    await store.insert('products', {
+    const saved = await store.insert('products', {
       title: entry.title,
       aliases: entry.aliases || [],
       cost_cents: null,
@@ -125,9 +131,26 @@ async function backfillLegacyCatalog(store, legacyShop) {
       stock_on_hand: entry.stock,
       shop_id: legacyShop.id,
     });
+    byTitle.set(entry.title.trim().toLowerCase(), saved);
     inserted += 1;
   }
-  return { inserted };
+  // Alias merge: a record created before one of its aliases was confirmed
+  // (e.g. Blackhole Sun's TikTok title) still needs that alias, or its
+  // orders stop matching. Add only the aliases the record is missing —
+  // never remove, never duplicate, never touch any other field, so a
+  // record Heather edited by hand keeps everything but gains the alias.
+  let aliasesAdded = 0;
+  for (const entry of CATALOG) {
+    if (!entry.aliases || !entry.aliases.length) continue;
+    const record = byTitle.get(entry.title.trim().toLowerCase());
+    if (!record) continue;
+    const current = Array.isArray(record.aliases) ? record.aliases : [];
+    const missing = entry.aliases.filter(a => !current.includes(a));
+    if (!missing.length) continue;
+    await store.update('products', record.id, { ...record, aliases: [...current, ...missing] });
+    aliasesAdded += missing.length;
+  }
+  return { inserted, aliasesAdded };
 }
 
 module.exports = { CATALOG, backfillLegacyCatalog };
