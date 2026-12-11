@@ -157,6 +157,14 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Catalog backfill failed (continuing):', err);
   }
+  // The Dec 8 data sync: her materials, soap recipes and per-bar BOMs from
+  // the order-hub Space — insert-only, same legacy shop; see src/sync.js.
+  try {
+    const { syncLegacyData } = require('./sync');
+    await syncLegacyData(store, legacy);
+  } catch (err) {
+    console.error('Dec 8 data sync failed (continuing):', err);
+  }
   return legacy;
 }
 
