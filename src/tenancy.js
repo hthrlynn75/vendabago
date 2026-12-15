@@ -230,6 +230,18 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Reorder points / stock count failed (continuing):', err);
   }
+  // Sunny Side Up split fix (Heather's clarification, Dec 14, 2026):
+  // the counted 9 was Set + Refill combined — 5 on the Set, 4 on the
+  // Refill, and the standalone "Sunny Side Up" product the count fill
+  // created is removed. One-time, behind a meta flag, legacy shop
+  // only; see src/sunnysplit.js. Runs after the count load so the
+  // standalone it deletes is the one that fill created.
+  try {
+    const { applySunnySplit } = require('./sunnysplit');
+    await applySunnySplit(store, legacy);
+  } catch (err) {
+    console.error('Sunny Side Up split fix failed (continuing):', err);
+  }
   return legacy;
 }
 
