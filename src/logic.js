@@ -313,6 +313,16 @@ function lowStock(materials) {
   return materials.filter(m => Number(m.stock_on_hand || 0) <= Number(m.reorder_point || 0));
 }
 
+// The products counterpart of lowStock: finished goods at or under
+// their reorder point. A product only counts when it has a point set
+// (> 0) — a record that predates product reorder points is not
+// "low", it is unconfigured.
+function lowProducts(products) {
+  return (products || []).filter(p =>
+    Number(p.reorder_point || 0) > 0 &&
+    Number(p.stock_on_hand || 0) <= Number(p.reorder_point || 0));
+}
+
 function openDemand(orders) {
   const demand = new Map();
   for (const o of orders) {
@@ -326,7 +336,7 @@ function openDemand(orders) {
 }
 
 module.exports = {
-  buildReport, planRequirements, planProduction, estimateShipping, lowStock, openDemand,
+  buildReport, planRequirements, planProduction, estimateShipping, lowStock, lowProducts, openDemand,
   lotPrefix, nextLotCode, lotStatus, planLotAllocation,
   nameKey, namesClearlyMatch, findBomForProduct, bomCost, derivedProductCost, effectiveCostCents, titleResolver,
 };

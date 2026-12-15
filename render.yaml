@@ -18,6 +18,21 @@ services:
         generateValue: true
       - key: NODE_ENV
         value: production
+      # Email for low-stock alerts (Gmail SMTP). Set the secrets in the
+      # Render dashboard; without them email stays disabled and the app
+      # runs as before.
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        value: Mgsoapco@gmail.com
+      - key: SMTP_PASS
+        sync: false # a Gmail app password for Mgsoapco — never commit it
+      - key: MAIL_FROM
+        value: Mgsoapco@gmail.com
+      - key: ALERT_EMAIL_TO
+        value: Mgsoapco@gmail.com
 databases:
   - name: vendabago-db
     plan: basic-256mb

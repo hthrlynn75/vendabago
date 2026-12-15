@@ -15,6 +15,7 @@ const tillie = require('./tillie');
 const views = require('./views');
 const sourcing = require('./sourcing');
 const tenancy = require('./tenancy');
+const alerts = require('./alerts');
 const icons = require('./icons');
 
 const { money, centsOf, tierPrices, soapCalc, PLATFORMS } = util;
@@ -76,6 +77,24 @@ async function applyOrderStatus(store, order, newStatus) {
     }
   }
   await store.update('orders', order.id, order);
+  // Low-stock email check for the products this order just shipped
+  // (best-effort, like the lot allocation above it).
+  if (isFinal && !wasFinal) {
+    try {
+      const products = await store.list('products');
+      const resolver = logic.titleResolver(products);
+      const seen = new Set();
+      for (const item of order.items || []) {
+        const title = resolver.get(item.title);
+        if (!title || seen.has(title)) continue;
+        seen.add(title);
+        const product = products.find(p => p.title === title);
+        if (product) await alerts.checkProductStockAlert(store, product);
+      }
+    } catch (err) {
+      console.error('Low-stock alert check failed (order update continues):', err);
+    }
+  }
   return order;
 }
 
@@ -378,7 +397,7 @@ function createApp() {
     for (const p of d.products) costInfo[p.id] = logic.derivedProductCost(p, d.recipes, d.materials);
     const edit = req.query.edit ? d.products.find(p => p.id === Number(req.query.edit)) : null;
     const addTitle = !edit && req.query.add ? String(req.query.add) : '';
-    res.send(views.productsPage({ shop: d.shop, products: d.products, uncostedTitles, edit, addTitle, costInfo }));
+    res.send(views.productsPage({ shop: d.shop, products: d.products, uncostedTitles, edit, addTitle, costInfo, lowProducts: logic.lowProducts(d.products) }));
   }));
 
   app.post('/products', wrap(async (req, res) => {
@@ -397,15 +416,19 @@ function createApp() {
       tier3_cents: b.tier3 ? centsOf(b.tier3) : auto.tier3,
       weight_oz: b.weight_oz === '' ? null : Number(b.weight_oz),
       stock_on_hand: Number(b.stock_on_hand || 0),
+      reorder_point: b.reorder_point === '' || b.reorder_point === undefined ? 5 : Number(b.reorder_point),
     };
+    let saved = null;
     if (b.id) {
       const existing = await req.store.get('products', b.id);
-      if (existing) await req.store.update('products', existing.id, { ...existing, ...doc });
+      if (existing) saved = await req.store.update('products', existing.id, { ...existing, ...doc });
     } else {
       const existing = d.products.find(p => p.title === doc.title);
-      if (existing) await req.store.update('products', existing.id, { ...existing, ...doc });
-      else await req.store.insert('products', doc);
+      if (existing) saved = await req.store.update('products', existing.id, { ...existing, ...doc });
+      else saved = await req.store.insert('products', doc);
     }
+    // A hand save can move a product across its reorder point either way.
+    if (saved) await alerts.checkProductStockAlert(req.store, saved);
     res.redirect('/products');
   }));
 
@@ -523,7 +546,9 @@ function createApp() {
     }
     const product = d.products.find(p => p.title === title);
     if (product) {
-      await req.store.update('products', product.id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) + units });
+      const updated = await req.store.update('products', product.id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) + units });
+      // Fresh stock usually clears a low spell (and re-arms the alert).
+      if (updated) await alerts.checkProductStockAlert(req.store, updated);
     }
     // Record the batch as a lot: what went in (with each material's supplier
     // lot number snapshotted now), how many came out, and when it's ready.

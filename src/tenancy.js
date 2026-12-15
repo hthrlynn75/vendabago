@@ -221,6 +221,15 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Price-check quotes failed (continuing):', err);
   }
+  // Reorder point 5 on all her products + her Dec 14, 2026 finished-
+  // soap stock count (one-time load behind a meta flag), legacy shop
+  // only; see src/reorderpoints.js.
+  try {
+    const { applyReorderPoints } = require('./reorderpoints');
+    await applyReorderPoints(store, legacy);
+  } catch (err) {
+    console.error('Reorder points / stock count failed (continuing):', err);
+  }
   return legacy;
 }
 

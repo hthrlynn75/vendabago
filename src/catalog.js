@@ -129,6 +129,7 @@ async function backfillLegacyCatalog(store, legacyShop) {
       tier3_cents: tiers.tier3,
       weight_oz: null,
       stock_on_hand: entry.stock,
+      reorder_point: 5,
       shop_id: legacyShop.id,
     });
     byTitle.set(entry.title.trim().toLowerCase(), saved);

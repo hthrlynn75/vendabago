@@ -304,7 +304,7 @@ function tierCells(p) {
   return TIERS.map(t => `<td class="num">${p[t.key + '_cents'] != null ? money(p[t.key + '_cents']) : '—'}</td>`).join('');
 }
 
-function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo = {} }) {
+function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo = {}, lowProducts = [] }) {
   const costCell = p => {
     const info = costInfo[p.id];
     if (info && info.status === 'complete') {
@@ -315,14 +315,16 @@ function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo
     }
     return p.cost_cents != null ? money(p.cost_cents) : '<span class="muted">not saved</span>';
   };
+  const lowIds = new Set((lowProducts || []).map(p => p.id));
   const rows = products.map(p => `
-    <tr>
+    <tr ${lowIds.has(p.id) ? 'style="background:rgba(179,64,42,.08)"' : ''}>
       <td>${esc(p.title)}</td>
       <td class="num">${costCell(p)}</td>
       <td class="num">${money(p.retail_cents)}</td>
       ${tierCells(p)}
       <td class="num">${p.weight_oz != null ? p.weight_oz + ' oz' : '—'}</td>
       <td class="num">${p.stock_on_hand ?? 0}</td>
+      <td class="num">${p.reorder_point != null ? p.reorder_point : '—'}</td>
       <td><a href="/products?edit=${p.id}">Edit</a>
       <form class="inline" method="post" action="/products/${p.id}/delete" onsubmit="return confirm('Delete this product record?')"><button class="small secondary" type="submit">Delete</button></form></td>
     </tr>`).join('');
@@ -335,11 +337,14 @@ function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo
       ${uncostedTitles.map(t => `<li><span>${esc(t)}</span><a class="btn small secondary" href="/products?add=${encodeURIComponent(t)}#product-form">Add</a></li>`).join('')}
     </ul>
     <span class="small">Add a record with the exact title to start tracking its cost and profit — “Add” fills the title in for you below.</span></div>` : '';
+  const lowAlert = (lowProducts || []).length ? `
+    <div class="alert"><strong>Low stock:</strong> ${lowProducts.map(p => `${esc(p.title)} (${p.stock_on_hand ?? 0} left, reorder at ${p.reorder_point})`).join(' · ')}</div>` : '';
   const body = `
   <h1>Products &amp; Pricing</h1>
+  ${lowAlert}
   ${uncosted}
-  <table><tr><th>Product</th><th class="num">Cost</th><th class="num">Retail</th>${TIERS.map(t => `<th class="num">${t.label}</th>`).join('')}<th class="num">Weight</th><th class="num">Stock</th><th></th></tr>
-  ${rows || '<tr><td colspan="10">No product records yet.</td></tr>'}</table>
+  <table><tr><th>Product</th><th class="num">Cost</th><th class="num">Retail</th>${TIERS.map(t => `<th class="num">${t.label}</th>`).join('')}<th class="num">Weight</th><th class="num">Stock</th><th class="num">Reorder at</th><th></th></tr>
+  ${rows || '<tr><td colspan="11">No product records yet.</td></tr>'}</table>
   <div class="panel" id="product-form">
     <h2 style="margin-top:0">${edit ? 'Edit product' : 'Add a product'}</h2>
     <form method="post" action="/products">
@@ -350,6 +355,7 @@ function productsPage({ shop, products, uncostedTitles, edit, addTitle, costInfo
         <div><label>Retail / website price ($)</label><input name="retail" type="number" step="0.01" min="0" value="${dollars(e.retail_cents)}"></div>
         <div><label>Weight (oz)</label><input name="weight_oz" type="number" step="0.1" min="0" value="${val('weight_oz')}"></div>
         <div><label>Finished stock on hand</label><input name="stock_on_hand" type="number" step="1" value="${val('stock_on_hand', 0)}"></div>
+        <div><label>Reorder point (email alert below this)</label><input name="reorder_point" type="number" step="1" min="0" value="${val('reorder_point', 5)}"></div>
       </div>
       <p class="small muted">If a product has a recipe (under Inventory / MRP), its cost is worked out from the recipe's ingredients and current material prices, and updates itself — a cost typed here is only used for products with no recipe. Leave the tier prices blank and they fill in from your price-break settings (Settings → Pricing). Fill any in to override.</p>
       <div class="grid">
