@@ -242,6 +242,18 @@ async function migrateTenancy(store) {
   } catch (err) {
     console.error('Sunny Side Up split fix failed (continuing):', err);
   }
+  // Sunny Side Up set components (Heather's dictation, Dec 14, 2026):
+  // 31 dish brushes on the existing material, a new Ramekin material
+  // at 27, and the Set's BOM gains 1 brush + 1 ramekin per set (the
+  // Set had no BOM record; one holding just those two lines is
+  // created). One-time, behind a meta flag, legacy shop only; see
+  // src/components.js. Runs after the split fix, like the fills above.
+  try {
+    const { applySunnyComponents } = require('./components');
+    await applySunnyComponents(store, legacy);
+  } catch (err) {
+    console.error('Sunny Side Up components fix failed (continuing):', err);
+  }
   return legacy;
 }
 
