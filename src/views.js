@@ -1116,9 +1116,12 @@ function settingsPage({ shop, designs, pricing, rateCards, canChangeTier }) {
   return layout({ title: 'Settings', active: '/settings', shop, body });
 }
 
+const SITE_DESCRIPTION = 'Vendabago puts every marketplace order in one spot for small sellers — Etsy, TikTok Shop, Shopify, your own website and more, packed up and rolling. Free to start.';
+
 function authShell(title, inner) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="${SITE_DESCRIPTION}">
 <title>${esc(title)} · Vendabago</title>
 <link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css"></head>
@@ -1127,6 +1130,39 @@ function authShell(title, inner) {
 <main style="max-width:520px">
   <h1 style="text-align:center">Venda<span style="color:var(--orange)">bago</span></h1>
   ${inner}
+</main></body></html>`;
+}
+
+// Public front door. This is the page Google can index: everything else in
+// the app sits behind sign-in. Copy stays to what the app does today —
+// paid tiers are listed as plans, with free signup as the call to action.
+function landingPage() {
+  const planCards = PLANS.map(p => `
+    <div class="card">
+      <div class="display" style="font-size:1.2rem">${p.name}</div>
+      <div class="big">$${p.price}<span class="small muted">/mo</span></div>
+      <p class="small">${esc(p.blurb)}</p>
+    </div>`).join('');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="${SITE_DESCRIPTION}">
+<link rel="canonical" href="https://vendabago.com/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Vendabago — every order in one spot">
+<meta property="og:description" content="${SITE_DESCRIPTION}">
+<meta property="og:url" content="https://vendabago.com/">
+<title>Vendabago — every marketplace order in one spot, for small sellers</title>
+<link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="tristripe"><div class="s1"></div><div class="s2"></div><div class="s3"></div></div>
+<main style="max-width:860px">
+  <h1 style="text-align:center">Venda<span style="color:var(--orange)">bago</span></h1>
+  <p style="text-align:center;font-size:1.15rem">Every order in one spot, packed up and rolling.</p>
+  <p>Vendabago is an order hub for small sellers. Orders from the places you sell — Etsy, TikTok Shop, Shopify, your own website, eBay and more — land in one list, so packing day is one list to work from instead of five dashboards to check.</p>
+  <p>Free to start: order management for up to 15 orders a month. Paid tiers add recipes, inventory, lots and reports when you're ready.</p>
+  <p style="text-align:center"><a class="btn" href="/signup">Create your shop — free</a> &nbsp; <a href="/login">Sign in</a></p>
+  <div class="grid">${planCards}</div>
 </main></body></html>`;
 }
 
@@ -1184,6 +1220,7 @@ module.exports.poTotal = poTotal;
 module.exports.soapPage = soapPage;
 module.exports.reportsPage = reportsPage;
 module.exports.settingsPage = settingsPage;
+module.exports.landingPage = landingPage;
 module.exports.loginPage = loginPage;
 module.exports.signupPage = signupPage;
 module.exports.upgradePage = upgradePage;

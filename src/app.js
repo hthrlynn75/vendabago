@@ -149,6 +149,10 @@ function createApp() {
     }
     if (!shopId) {
       if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Sign in required' });
+      // Signed-out visitors (and Google) get the public front door at /
+      // instead of a bare sign-in redirect; signed-in sellers fall through
+      // to their dashboard as before.
+      if (req.path === '/') return res.send(views.landingPage());
       return res.redirect('/login');
     }
     const shopRecord = await baseStore.get('shops', shopId);

@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /$
+Allow: /signup$
+Disallow: /orders
+Disallow: /products
+Disallow: /inventory
+Disallow: /lots
+Disallow: /labels
+Disallow: /sourcing
+Disallow: /soap
+Disallow: /recipes
+Disallow: /reports
+Disallow: /settings
+Disallow: /invoices
+Disallow: /purchase-orders
+Disallow: /pricing
+Disallow: /upgrade
+Disallow: /api/
+
+Sitemap: https://vendabago.com/sitemap.xml
